@@ -1,0 +1,293 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { createServer } from 'node:net';
+import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { WebSocketServer } from 'ws';
+import { Aedes } from 'aedes';
+import mqtt from 'mqtt';
+import { HAClient } from '../backend/ha-client.js';
+import { ConfigStore } from '../backend/config-store.js';
+import { LiveRuntime } from '../backend/live.js';
+import { Automation } from '../backend/automation.js';
+import { Activity } from '../src/engine.js';
+import { defaultSettings, exampleLayout } from '../src/example.js';
+import { discoveryEntries } from '../backend/mqtt-ha.js';
+
+async function until(test, timeout = 5000) {
+  const end = Date.now() + timeout;
+  while (!test()) {
+    if (Date.now() > end) throw new Error('Timed out waiting for Home Assistant integration.');
+    await delay(15);
+  }
+}
+let counter = 0;
+function makeState(id, state, name = id) {
+  const stamp = new Date(Date.now() + counter++).toISOString();
+  return {
+    entity_id: id,
+    state,
+    attributes: {
+      friendly_name: name,
+      device_class: id.startsWith('binary_sensor') ? 'motion' : '',
+    },
+    last_updated: stamp,
+    last_changed: stamp,
+  };
+}
+async function fakeHA() {
+  const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
+  await once(server, 'listening');
+  const states = new Map([
+    ['binary_sensor.entrance', makeState('binary_sensor.entrance', 'on', 'Entrance PIR')],
+    ['binary_sensor.bend', makeState('binary_sensor.bend', 'off', 'Bend PIR')],
+    ['event.door', makeState('event.door', '2026-01-01T00:00:00Z', 'Door event')],
+  ]);
+  const clients = new Map();
+  server.on('connection', (socket) => {
+    socket.send(JSON.stringify({ type: 'auth_required', ha_version: '2026.12.0' }));
+    socket.on('message', (raw) => {
+      const message = JSON.parse(raw.toString());
+      if (message.type === 'auth') {
+        if (message.access_token === 'test-token')
+          socket.send(JSON.stringify({ type: 'auth_ok', ha_version: '2026.12.0' }));
+        else {
+          socket.send(JSON.stringify({ type: 'auth_invalid', message: 'bad token' }));
+          socket.close();
+        }
+      } else if (message.type === 'subscribe_events') {
+        clients.set(socket, message.id);
+        socket.send(
+          JSON.stringify({ id: message.id, type: 'result', success: true, result: null }),
+        );
+      } else if (message.type === 'get_states')
+        socket.send(
+          JSON.stringify({
+            id: message.id,
+            type: 'result',
+            success: true,
+            result: [...states.values()],
+          }),
+        );
+    });
+    socket.on('close', () => clients.delete(socket));
+  });
+  return {
+    url: `http://127.0.0.1:${server.address().port}`,
+    states,
+    change(id, value) {
+      const old = states.get(id),
+        next = makeState(id, value, old?.attributes.friendly_name);
+      states.set(id, next);
+      for (const [socket, subscription] of clients)
+        socket.send(
+          JSON.stringify({
+            id: subscription,
+            type: 'event',
+            event: {
+              event_type: 'state_changed',
+              data: { entity_id: id, old_state: old, new_state: next },
+            },
+          }),
+        );
+    },
+    disconnect() {
+      for (const socket of server.clients) socket.close();
+    },
+    close() {
+      for (const socket of server.clients) socket.terminate();
+      server.close();
+    },
+  };
+}
+async function fakeBroker() {
+  const broker = await Aedes.createBroker();
+  const server = createServer(broker.handle);
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  return {
+    url: `mqtt://127.0.0.1:${server.address().port}`,
+    close: async () => {
+      await new Promise((r) => broker.close(r));
+      server.close();
+    },
+  };
+}
+
+test('real HA occupancy holds a wave until the sensor clears, including repeated on states', () => {
+  const a = new Activity(),
+    s = { ...defaultSettings, hold: 1, fade: 1 };
+  assert.equal(a.setOccupied('a', 0, true, s), true);
+  assert.equal(a.setOccupied('a', 20, true, s), false);
+  assert.equal(a.active(20, s)[0].started, 0);
+  assert.equal(a.setOccupied('a', 20, false, s), true);
+  assert.equal(a.active(20.5, s).length, 1);
+  assert.equal(a.active(22.1, s).length, 0);
+});
+test('HA WebSocket authenticates, subscribes, reads initial entities, and reconnects', async () => {
+  const fake = await fakeHA();
+  const events = [];
+  let snapshots = 0;
+  const ha = new HAClient({
+    onReady: () => snapshots++,
+    onState: (id, state) => events.push([id, state?.state]),
+  });
+  try {
+    ha.configure({ url: fake.url, token: 'test-token' });
+    await until(() => ha.status === 'connected');
+    assert.equal(ha.entities().length, 3);
+    assert.equal(ha.states.get('binary_sensor.entrance').state, 'on');
+    fake.change('binary_sensor.bend', 'on');
+    await until(() => events.length === 1);
+    assert.deepEqual(events[0], ['binary_sensor.bend', 'on']);
+    fake.disconnect();
+    await until(() => ha.status === 'reconnecting');
+    await until(() => snapshots === 2);
+    assert.equal(ha.states.get('binary_sensor.bend').state, 'on');
+    ha.configure({ url: fake.url, token: 'invalid' });
+    await until(() => ha.status === 'auth_error');
+    assert.equal(ha.states.size, 0);
+  } finally {
+    ha.close();
+    fake.close();
+  }
+});
+test('MQTT discovery exposes light, mode, profile, precision brightness, effect and timings', () => {
+  const entries = discoveryEntries('test');
+  assert.ok(
+    entries.some(
+      (e) =>
+        e.topic === 'homeassistant/light/luminpath_test/light/config' &&
+        e.payload.schema === 'json',
+    ),
+  );
+  const precise = entries.find((e) => e.topic.includes('/brightness/config'));
+  assert.equal(precise.payload.step, 0.1);
+  assert.equal(precise.payload.min, 0);
+  assert.ok(
+    entries.every(
+      (e) =>
+        e.payload.device.identifiers[0] === 'luminpath_test' &&
+        e.payload.availability_topic === 'luminpath/test/availability',
+    ),
+  );
+});
+test('HA motion, rapid succession, MQTT controls and persisted unattended restart work end to end', async () => {
+  const fake = await fakeHA(),
+    broker = await fakeBroker(),
+    directory = mkdtempSync(join(tmpdir(), 'luminpath-ha-'));
+  let runtime = new LiveRuntime({ leaseMs: 100 }),
+    store = new ConfigStore(directory),
+    automation = new Automation(runtime, store),
+    observer;
+  const messages = new Map();
+  try {
+    automation.configureHA({ url: fake.url, token: 'test-token' });
+    automation.configureMQTT({ url: broker.url });
+    await until(
+      () => automation.ha.status === 'connected' && automation.mqtt.status === 'connected',
+    );
+    observer = mqtt.connect(broker.url);
+    await once(observer, 'connect');
+    observer.on('message', (topic, payload) => messages.set(topic, payload.toString()));
+    await observer.subscribeAsync(['homeassistant/#', `luminpath/${store.data.id}/#`]);
+    const base = `luminpath/${store.data.id}`;
+    await until(() => messages.has(`homeassistant/light/luminpath_${store.data.id}/light/config`));
+    const layout = structuredClone(exampleLayout);
+    layout.sensors[0].entity = 'binary_sensor.entrance';
+    layout.sensors[1].entity = 'binary_sensor.bend';
+    layout.sensors[2].entity = 'event.door';
+    layout.sensors[2].triggerMode = 'event';
+    automation.start({
+      layout,
+      settings: { ...defaultSettings, hold: 0, fade: 0.1 },
+      controllers: [],
+      fps: 30,
+    });
+    await until(() => messages.get(`${base}/availability`) === 'online');
+    assert.equal(
+      runtime.session.activity.active(runtime.session.time, runtime.session.settings).length,
+      1,
+    );
+    const first = runtime.session.activity.sources.get('sensor-a').started;
+    fake.change('binary_sensor.bend', 'on');
+    fake.change('binary_sensor.entrance', 'on');
+    await until(() => runtime.session.activity.sources.get('sensor-b')?.occupied);
+    assert.equal(runtime.session.activity.sources.get('sensor-a').started, first);
+    assert.equal(runtime.session.events.length, 2);
+    fake.change('event.door', '2026-01-01T00:00:01Z');
+    await until(() => runtime.session.activity.sources.has('sensor-c'));
+    fake.change('binary_sensor.entrance', 'off');
+    await until(() => !runtime.session.activity.sources.get('sensor-a').occupied);
+    await delay(150);
+    assert.ok(
+      runtime.session.activity
+        .active(runtime.session.time, runtime.session.settings)
+        .some((s) => s.id === 'sensor-b'),
+    );
+    await observer.publishAsync(`${base}/profile/set`, 'night');
+    await until(() => runtime.session.settings.brightness === 0.1);
+    await until(() => messages.get(`${base}/brightness/state`) === '0.1');
+    await observer.publishAsync(`${base}/brightness/set`, '0.2');
+    await until(() => runtime.session.settings.brightness === 0.2);
+    assert.equal(automation.installation.profile, 'custom');
+    await observer.publishAsync(
+      `${base}/light/set`,
+      JSON.stringify({ state: 'ON', brightness: 128, color: { r: 255, g: 128, b: 64 } }),
+    );
+    await until(() => runtime.session.mode === 'manual');
+    assert.equal(runtime.session.settings.color, '#ff8040');
+    await observer.publishAsync(`${base}/light/set`, JSON.stringify({ state: 'OFF' }));
+    await until(() => runtime.session.mode === 'off');
+    await until(() => runtime.session.lit === 0);
+    await observer.publishAsync(`${base}/mode/set`, 'auto');
+    await until(() => runtime.session.mode === 'auto');
+    assert.ok(runtime.session.activity.sources.get('sensor-b')?.occupied);
+    assert.equal(JSON.stringify(automation.status()).includes('test-token'), false);
+    assert.equal(statSync(store.path).mode & 0o777, 0o600);
+    assert.ok(readFileSync(store.path, 'utf8').includes('test-token'));
+    await delay(250);
+    assert.equal(automation.running, true); // no browser heartbeat
+    automation.close();
+    runtime.close();
+    await delay(100);
+    store = new ConfigStore(directory);
+    runtime = new LiveRuntime({ leaseMs: 100 });
+    automation = new Automation(runtime, store);
+    await until(() => automation.ha.status === 'connected' && automation.running);
+    assert.equal(runtime.session.mode, 'auto');
+    assert.equal(runtime.session.settings.color, '#ff8040');
+    assert.ok(runtime.session.activity.sources.get('sensor-b')?.occupied);
+    automation.stop();
+    assert.equal(store.data.installation.enabled, false);
+    await until(() => messages.get(`${base}/availability`) === 'offline');
+  } finally {
+    automation.close();
+    runtime.close();
+    if (observer) await observer.endAsync(true);
+    await broker.close();
+    fake.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('a silent Home Assistant connection expires and clears stale entity states', async () => {
+  const fake = await fakeHA();
+  let lost = 0;
+  const client = new HAClient({ heartbeatMs: 30, onDisconnect: () => lost++ });
+  try {
+    client.configure({ url: fake.url, token: 'test-token' });
+    await until(() => client.status === 'connected');
+    const previous = lost;
+    await until(() => client.status === 'reconnecting');
+    assert.ok(lost > previous);
+    assert.equal(client.states.size, 0);
+    assert.match(client.error, /heartbeat/);
+  } finally {
+    client.close();
+    fake.close();
+  }
+});

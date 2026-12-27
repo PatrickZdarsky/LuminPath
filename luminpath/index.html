@@ -1,0 +1,418 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#101619" />
+    <title>LuminPath — Spatial lighting studio</title>
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <a class="brand" href="./" aria-label="LuminPath home"
+        ><span class="brand-mark">↯</span><span>Lumin<span class="brand-light">Path</span></span></a
+      >
+      <div class="project-name">
+        <span class="divider"></span><span id="project-name">S-shaped hallway</span
+        ><span class="tag">LOCAL SIMULATOR</span>
+      </div>
+      <div class="top-actions">
+        <button id="ha-open">Home Assistant</button>
+        <button id="hardware">Hardware</button
+        ><button id="stop-output" class="danger" hidden>Stop output</button
+        ><button id="import" class="quiet">Import</button
+        ><button id="export" class="quiet">Export</button
+        ><button id="save" class="primary">Save layout</button
+        ><input id="file" type="file" accept="application/json" hidden />
+      </div>
+    </header>
+    <main class="workspace">
+      <aside class="left-panel panel">
+        <div class="panel-heading">
+          <div>
+            <div class="eyebrow">PROJECT</div>
+            <h2>Floor plan</h2>
+          </div>
+          <button
+            id="reset-layout"
+            class="icon-btn"
+            title="Restore example layout"
+            aria-label="Restore example layout"
+          >
+            ↺
+          </button>
+        </div>
+        <div class="project-summary">
+          <div><strong id="area">—</strong><span>Floor area</span></div>
+          <div><strong id="pixel-count">—</strong><span>LED pixels</span></div>
+        </div>
+        <div class="section-heading">GEOMETRY <span id="shape-count"></span></div>
+        <div id="geometry-list" class="object-list"></div>
+        <div class="section-heading">
+          LED STRIPS
+          <button
+            class="small-add"
+            data-tool="strip"
+            title="Draw LED strip"
+            aria-label="Draw LED strip"
+          >
+            +
+          </button>
+        </div>
+        <div id="strip-list" class="object-list"></div>
+        <div class="section-heading">
+          MOTION SENSORS
+          <button
+            class="small-add"
+            data-tool="sensor"
+            title="Place motion sensor"
+            aria-label="Place motion sensor"
+          >
+            +
+          </button>
+        </div>
+        <div id="sensor-list" class="object-list"></div>
+        <div class="left-bottom">
+          <span class="status-dot"></span>
+          <div>
+            <strong id="hardware-output-title">Virtual output</strong
+            ><small id="hardware-output-subtitle">Hardware disconnected</small>
+          </div>
+        </div>
+      </aside>
+      <section class="center">
+        <div class="canvas-header">
+          <div class="tabs">
+            <button id="simulate-tab" class="tab active">Simulation</button
+            ><button id="edit-tab" class="tab">Edit layout</button>
+          </div>
+          <div class="canvas-actions">
+            <button id="map-toggle" class="quiet" title="Show propagation distance">
+              ◉ <span>Distance map</span></button
+            ><button id="fit" class="icon-btn" title="Fit floor plan" aria-label="Fit floor plan">
+              ⛶
+            </button>
+          </div>
+        </div>
+        <div id="edit-tools" class="edit-tools" hidden>
+          <button data-tool="select" class="active">↖ Select</button
+          ><button data-tool="boundary">▱ Floor</button
+          ><button data-tool="obstacle">▧ Obstacle</button><button data-tool="strip">─ Strip</button
+          ><button data-tool="sensor">⊙ Sensor</button
+          ><label class="check"><input type="checkbox" id="orthogonal" checked /> 90° snap</label
+          ><button id="add-corner" disabled>+ Corner</button
+          ><button id="remove-corner" disabled>− Corner</button
+          ><label class="check"><input type="checkbox" id="dimensions" checked /> Dimensions</label
+          ><button id="finish-draw" class="primary" hidden>Finish</button
+          ><button id="cancel-draw" hidden>Cancel</button>
+        </div>
+        <div id="canvas-wrap" class="canvas-wrap">
+          <svg
+            id="plan"
+            role="img"
+            aria-label="Interactive floor plan and LED simulation"
+            xmlns="http://www.w3.org/2000/svg"
+            tabindex="0"
+          >
+            <defs>
+              <pattern id="small-grid" width="0.25" height="0.25" patternUnits="userSpaceOnUse">
+                <path d="M .25 0 L 0 0 0 .25" fill="none" stroke="#233037" stroke-width=".009" />
+              </pattern>
+              <pattern id="grid" width="1" height="1" patternUnits="userSpaceOnUse">
+                <rect width="1" height="1" fill="url(#small-grid)" />
+                <path d="M 1 0 L 0 0 0 1" fill="none" stroke="#344149" stroke-width=".014" />
+              </pattern>
+            </defs>
+            <rect x="-1000" y="-1000" width="2000" height="2000" fill="url(#grid)" />
+            <g id="floor-layer"></g>
+            <g id="heat-layer"></g>
+            <g id="strip-layer"></g>
+            <g id="pixel-layer"></g>
+            <g id="sensor-layer"></g>
+            <g id="edit-layer"></g>
+          </svg>
+          <div class="canvas-note" id="canvas-note">
+            <span class="status-dot"></span> Click a sensor to simulate motion
+          </div>
+          <div class="zoom-controls">
+            <button id="zoom-out" aria-label="Zoom out">−</button><span id="zoom-label">100%</span
+            ><button id="zoom-in" aria-label="Zoom in">+</button>
+          </div>
+          <div class="scale" id="scale">1 m</div>
+          <div id="heat-legend" class="heat-legend" hidden>
+            <span>NEAR</span><i></i><span>FAR</span>
+          </div>
+          <div id="canvas-message" role="status" class="canvas-message" hidden></div>
+        </div>
+        <div class="runtime">
+          <div class="section-heading">LIVE OUTPUT <span class="status-dot"></span></div>
+          <div class="runtime-row">
+            <span>Active sources</span><strong id="active-count">0</strong>
+          </div>
+          <div class="runtime-row"><span>Lit pixels</span><strong id="lit-count">0</strong></div>
+          <div class="runtime-row"><span>Mean output</span><strong id="average">0%</strong></div>
+          <div class="runtime-row"><span>Render rate</span><strong id="fps">—</strong></div>
+        </div>
+        <div class="transport">
+          <div class="play-controls">
+            <button id="play" class="play-btn" aria-label="Pause simulation">Ⅱ</button
+            ><button
+              id="restart"
+              class="icon-btn"
+              aria-label="Restart simulation"
+              title="Restart simulation"
+            >
+              ↺
+            </button>
+            <div class="time"><strong id="time">00:00.0</strong><small>SIMULATION TIME</small></div>
+          </div>
+          <div class="transport-middle">
+            <button id="walk" class="quiet">▶ Walk through</button
+            ><button id="all" class="quiet">Trigger all</button>
+          </div>
+          <select id="playback" aria-label="Playback speed">
+            <option value="0.25">0.25×</option>
+            <option value="0.5">0.5×</option>
+            <option selected value="1">1×</option>
+            <option value="2">2×</option>
+            <option value="4">4×</option>
+          </select>
+        </div>
+        <section class="event-panel">
+          <div class="event-heading">
+            <h3>Motion events</h3>
+            <span id="event-count">0 events</span
+            ><button id="replay" class="quiet" title="Replay the recorded motion sequence">
+              Replay</button
+            ><button id="clear-events" class="quiet">Clear</button>
+          </div>
+          <div id="events" class="events">
+            <p>No motion events yet. Trigger a sensor to start.</p>
+          </div>
+        </section>
+      </section>
+      <aside class="right-panel panel">
+        <div class="panel-heading">
+          <div>
+            <div id="inspector-eyebrow" class="eyebrow">SIMULATION</div>
+            <h2 id="inspector-title">Effect settings</h2>
+          </div>
+        </div>
+        <div id="simulation-settings">
+          <label class="field"
+            >Effect<select id="effect">
+              <option value="flood">Spatial flood fill</option>
+              <option value="ripple">Travelling ripple</option>
+            </select></label
+          >
+          <div class="effect-description" id="effect-description">
+            Light follows the floor plan from each triggered sensor. Overlapping waves merge
+            naturally.
+          </div>
+          <div class="section-heading first">PROPAGATION</div>
+          <div class="slider-field">
+            <label for="speed">Wave speed <output id="speed-value"></output></label
+            ><input id="speed" type="range" min="0.5" max="10" step="0.5" />
+          </div>
+          <div class="slider-field">
+            <label for="rise">Front fade <output id="rise-value"></output></label
+            ><input id="rise" type="range" min="0.05" max="1" step="0.05" />
+          </div>
+          <div class="slider-field">
+            <label for="hold">Hold time <output id="hold-value"></output></label
+            ><input id="hold" type="range" min="0" max="30" step="0.5" />
+          </div>
+          <div class="slider-field">
+            <label for="fade">Release fade <output id="fade-value"></output></label
+            ><input id="fade" type="range" min="0.1" max="8" step="0.1" />
+          </div>
+          <label class="field inline"
+            >Walk trigger interval
+            <div class="unit-input">
+              <input id="walkInterval" type="number" min="0" max="10" step="0.05" /><span>s</span>
+            </div></label
+          >
+          <div class="section-heading">LIGHT PROFILE</div>
+          <div class="profile-options">
+            <button data-profile="day" class="selected">☀ Day</button
+            ><button data-profile="evening">◒ Eve</button
+            ><button data-profile="night">☾ Night</button>
+          </div>
+          <label class="field inline"
+            >Brightness
+            <div class="unit-input">
+              <input id="brightness" type="number" min="0" max="100" step="0.1" /><span>%</span>
+            </div></label
+          >
+          <input
+            id="brightness-slider"
+            type="range"
+            min="0"
+            max="2"
+            step="0.01"
+            aria-label="Brightness logarithmic slider"
+          />
+          <label class="field inline"
+            >Color <input type="color" id="color" aria-label="Light color"
+          /></label>
+          <label class="field inline"
+            >Minimum LED level
+            <div class="unit-input">
+              <input id="minimum" type="number" min="0.1" max="100" step="0.1" /><span>%</span>
+            </div></label
+          >
+          <label class="field inline"
+            >Maximum LED spacing
+            <div class="unit-input">
+              <input id="maxSpacing" type="number" min="0.02" max="5" step="0.01" /><span>m</span>
+            </div></label
+          >
+          <div id="sparse-info" class="info-box">
+            <span>◈</span>
+            <div>
+              <strong>Continuous output</strong
+              ><small>All illuminated pixels use the selected brightness.</small>
+            </div>
+          </div>
+        </div>
+        <div id="edit-inspector" hidden></div>
+      </aside>
+    </main>
+    <dialog id="hardware-dialog" class="hardware-dialog">
+      <div class="hardware-heading">
+        <div>
+          <div class="eyebrow">HARDWARE OUTPUT</div>
+          <h2>Controllers</h2>
+        </div>
+        <button id="hardware-close" class="icon-btn" aria-label="Close hardware settings">×</button>
+      </div>
+      <div class="hardware-body">
+        <p class="hardware-intro">
+          Choose an output adapter for each controller defined by your strips. Live mode sends the
+          simulator's animation to configured WLED or ESPHome devices. Start output only when the connected
+          strips are ready.
+        </p>
+        <div id="hardware-controllers"></div>
+        <label class="field hardware-fps"
+          >Output frame rate
+          <div class="unit-input">
+            <input id="hardware-fps" type="number" min="5" max="60" step="1" value="30" /><span
+              >FPS</span
+            >
+          </div></label
+        >
+        <div id="hardware-status" class="hardware-status" hidden></div>
+        <p class="hardware-intro">
+          LuminPath sends RGB values. Enable realtime UDP on WLED or select the WLED effect on your ESPHome light.
+        </p>
+        <p id="hardware-message" role="status" class="hardware-message"></p>
+      </div>
+      <div class="hardware-footer">
+        <button id="hardware-apply">Apply settings</button
+        ><button id="hardware-stop" class="danger" disabled>Stop output</button
+        ><button id="hardware-start" class="primary">Start live output</button>
+      </div>
+    </dialog>
+    <dialog id="ha-dialog" class="hardware-dialog">
+      <div class="hardware-heading">
+        <div>
+          <div class="eyebrow">INTEGRATIONS</div>
+          <h2>Home Assistant</h2>
+        </div>
+        <button id="ha-close" class="icon-btn" aria-label="Close Home Assistant settings">×</button>
+      </div>
+      <div class="hardware-body">
+        <section class="controller-card">
+          <div class="controller-heading">
+            <strong>Sensor connection</strong><span id="ha-connection-status">Disconnected</span>
+          </div>
+          <label class="field"
+            >Home Assistant URL<input
+              id="ha-url"
+              type="url"
+              placeholder="http://homeassistant.local:8123"
+          /></label>
+          <label class="field"
+            >Long-lived access token<input
+              id="ha-token"
+              type="password"
+              autocomplete="off"
+              placeholder="Access token"
+          /></label>
+          <div class="controller-actions">
+            <button id="ha-connect">Connect / save</button
+            ><button id="ha-disconnect" class="quiet">Disconnect</button>
+          </div>
+          <p id="ha-connection-note" class="controller-note">
+            Create a long-lived access token in your Home Assistant user profile. Credentials are
+            stored on the LuminPath service. Select HA entities in the sensor inspector after
+            connecting.
+          </p>
+        </section>
+        <section class="controller-card">
+          <div class="controller-heading">
+            <strong>Expose controls to HA</strong
+            ><span id="mqtt-connection-status">Disconnected</span>
+          </div>
+          <label class="field"
+            >MQTT broker URL<input
+              id="mqtt-url"
+              type="text"
+              placeholder="mqtt://homeassistant.local:1883"
+          /></label>
+          <div class="controller-fields">
+            <label class="field">Username<input id="mqtt-user" autocomplete="off" /></label
+            ><label class="field"
+              >Password<input id="mqtt-password" type="password" autocomplete="off"
+            /></label>
+          </div>
+          <div class="controller-actions">
+            <button id="mqtt-connect">Connect / discover</button
+            ><button id="mqtt-auto" hidden>Use Supervisor MQTT</button
+            ><button id="mqtt-disconnect" class="quiet">Disconnect</button>
+          </div>
+          <p id="mqtt-connection-note" class="controller-note">
+            Use the same MQTT broker as Home Assistant's MQTT integration. LuminPath registers a
+            managed light, lighting mode, effect, profile, precise brightness and timing controls
+            through MQTT discovery.
+          </p>
+        </section>
+        <section class="controller-card">
+          <div class="controller-heading">
+            <strong>Unattended automation</strong><span id="ha-automation-status">Stopped</span>
+          </div>
+          <div class="controller-fields">
+            <label class="field"
+              >Lighting mode<select id="ha-mode" disabled>
+                <option value="auto">Auto (motion)</option>
+                <option value="manual">Manual (steady light)</option>
+                <option value="off">Off</option>
+              </select></label
+            ><label class="field"
+              >Brightness profile<select id="ha-profile" disabled>
+                <option value="day">Day</option>
+                <option value="evening">Evening</option>
+                <option value="night">Night</option>
+                <option value="custom">Custom</option>
+              </select></label
+            >
+          </div>
+          <p class="controller-note">
+            Apply the current layout and its hardware configuration to start automation. It
+            continues when this editor closes and resumes after a service restart. Virtual
+            controllers can be used to test real HA sensors.
+          </p>
+          <div class="controller-actions">
+            <button id="ha-monitor" disabled>Monitor active layout</button
+            ><button id="ha-stop" class="danger" disabled>Stop automation</button>
+          </div>
+        </section>
+        <p id="ha-message" class="hardware-message" role="status"></p>
+      </div>
+      <div class="hardware-footer">
+        <button id="ha-start" class="primary" disabled>Apply layout &amp; start</button>
+      </div>
+    </dialog>
+    <script type="module" src="./src/app.js"></script>
+  </body>
+</html>

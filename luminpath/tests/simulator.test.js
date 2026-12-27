@@ -1,0 +1,330 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { compileLayout, samplePath } from '../src/geometry.js';
+import { exampleLayout, defaultSettings } from '../src/example.js';
+import { Activity, renderFrame, controllerFrames } from '../src/engine.js';
+
+const settings = { ...defaultSettings, hold: 15 };
+const compiled = compileLayout(exampleLayout);
+const render = (a, t, s = settings, c = compiled) => renderFrame(c, a.active(t, s), t, s);
+
+function layout(boundary, sensors, strips, obstacles = []) {
+  return {
+    version: 1,
+    name: 'Test hallway',
+    boundary,
+    obstacles,
+    sensors: sensors.map(([id, position]) => ({ id, name: id, position })),
+    strips: strips.map(([id, points, count = 30]) => ({
+      id,
+      name: id,
+      points,
+      count,
+      controller: id,
+      firstIndex: 0,
+      reversed: false,
+    })),
+  };
+}
+
+test('S hallway maps every pixel and travels around the bends', () => {
+  assert.equal(compiled.pixels.length, 2160);
+  const source = exampleLayout.sensors[0];
+  const target = compiled.pixels.reduce(
+    (best, p, i) =>
+      Math.hypot(p.position[0] - 2, p.position[1] - 3.3) <
+      Math.hypot(compiled.pixels[best].position[0] - 2, compiled.pixels[best].position[1] - 3.3)
+        ? i
+        : best,
+    0,
+  );
+  assert.ok(compiled.distances.get(source.id)[target] > 9, 'the wave must go around the long bend');
+});
+
+test('arbitrary orthogonal T junction reaches both branches and accounts for width', () => {
+  const c = compileLayout(
+    layout(
+      [
+        [0, 0],
+        [6, 0],
+        [6, 1],
+        [4, 1],
+        [4, 5],
+        [2, 5],
+        [2, 1],
+        [0, 1],
+      ],
+      [['s', [3, 4.5]]],
+      [
+        [
+          'left',
+          [
+            [0, 0],
+            [2, 0],
+          ],
+        ],
+        [
+          'right',
+          [
+            [4, 0],
+            [6, 0],
+          ],
+        ],
+      ],
+    ),
+  );
+  assert.ok(c.distances.get('s').every(Number.isFinite));
+  assert.ok(c.distances.get('s')[0] > 5);
+  const straight = compileLayout(
+    layout(
+      [
+        [0, 0],
+        [5, 0],
+        [5, 2],
+        [0, 2],
+      ],
+      [['s', [2.5, 0.1]]],
+      [
+        [
+          'near',
+          [
+            [2, 0],
+            [3, 0],
+          ],
+          1,
+        ],
+        [
+          'far',
+          [
+            [2, 2],
+            [3, 2],
+          ],
+          1,
+        ],
+      ],
+    ),
+  );
+  assert.ok(straight.distances.get('s')[1] > straight.distances.get('s')[0] + 1.6);
+});
+
+test('interior obstacles block direct propagation', () => {
+  const c = compileLayout(
+    layout(
+      [
+        [0, 0],
+        [6, 0],
+        [6, 5],
+        [0, 5],
+      ],
+      [['s', [1, 2.5]]],
+      [
+        [
+          'target',
+          [
+            [5, 2],
+            [5, 3],
+          ],
+          1,
+        ],
+      ],
+      [
+        [
+          [2, 0.5],
+          [4, 0.5],
+          [4, 4.5],
+          [2, 4.5],
+        ],
+      ],
+    ),
+  );
+  assert.ok(c.distances.get('s')[0] > 6, 'must travel around the obstacle');
+});
+
+test('two rapidly triggered waves preserve original start and never decrease a growing frame', () => {
+  const a = new Activity();
+  a.trigger('sensor-a', 0, settings);
+  const before = render(a, 0.05).levels;
+  a.trigger('sensor-b', 0.05, settings);
+  const after = render(a, 0.05).levels;
+  assert.deepEqual(after, before);
+  assert.equal(a.sources.get('sensor-a').started, 0);
+  const later = render(a, 1).levels;
+  before.forEach((v, i) => assert.ok(later[i] >= v));
+  assert.equal(a.active(1, settings).length, 2);
+});
+
+test('simultaneous sources combine by max, not additive intensity', () => {
+  const a = new Activity(),
+    b = new Activity(),
+    combined = new Activity();
+  a.trigger('sensor-a', 0, settings);
+  b.trigger('sensor-b', 0, settings);
+  combined.trigger('sensor-a', 0, settings);
+  combined.trigger('sensor-b', 0, settings);
+  const one = render(a, 1.3).levels,
+    two = render(b, 1.3).levels,
+    result = render(combined, 1.3).levels;
+  result.forEach((v, i) => assert.equal(v, Math.max(one[i], two[i])));
+});
+
+test('retrigger during fade preserves current level and resumes the same wave', () => {
+  const a = new Activity(),
+    s = { ...settings, hold: 1, fade: 2 };
+  a.trigger('sensor-a', 0, s);
+  const before = render(a, 2.5, s).levels;
+  a.trigger('sensor-a', 2.5, s);
+  assert.deepEqual(render(a, 2.5, s).levels, before);
+  assert.equal(a.sources.get('sensor-a').started, 0);
+  assert.ok(render(a, 2.8, s).levels.some((v, i) => v > before[i]));
+});
+
+test('night mode uses a stable every-tenth-pixel pattern at 0.1%', () => {
+  const a = new Activity(),
+    night = { ...settings, brightness: 0.1, minimum: 1 };
+  a.trigger('sensor-a', 0, night);
+  const first = render(a, 1, night);
+  a.trigger('sensor-c', 1, night);
+  const after = render(a, 1, night);
+  assert.deepEqual(first.frame, after.frame);
+  const full = render(a, 8, night);
+  assert.equal(full.sparse, 10);
+  assert.equal(full.lit, 216);
+  assert.ok(Math.abs(full.average - 0.001) < 0.000001);
+});
+
+test('reversed strips map to transport addresses independently of physical positions', () => {
+  const c = compileLayout(exampleLayout);
+  assert.equal(c.pixels[1080].address, 1079);
+  const frame = new Float32Array(c.pixels.length);
+  frame[1080] = 1;
+  const bytes = controllerFrames(c, frame, '#ff8000').get('WLED B');
+  assert.deepEqual([...bytes.slice(-3)], [255, 128, 0]);
+  assert.deepEqual(
+    samplePath(
+      [
+        [0, 0],
+        [1, 0],
+      ],
+      1,
+    ),
+    [[0.5, 0]],
+  );
+});
+
+test('self-intersecting geometry and overlapping address ranges are rejected', () => {
+  const invalid = structuredClone(exampleLayout);
+  invalid.boundary = [
+    [0, 0],
+    [4, 4],
+    [0, 4],
+    [4, 0],
+  ];
+  assert.throws(() => compileLayout(invalid));
+  const duplicate = structuredClone(exampleLayout);
+  duplicate.strips[1].controller = duplicate.strips[0].controller;
+  assert.throws(() => compileLayout(duplicate), /Overlapping pixel/);
+});
+
+test('short hold during a retrigger recovery still enters release continuously', () => {
+  const a = new Activity(),
+    s = { ...settings, hold: 0, fade: 2, rise: 1 };
+  a.trigger('sensor-a', 0, s, 0.1);
+  a.trigger('sensor-a', 1, s, 0.1);
+  const before = a.active(1.1 - 0.000001, s)[0].envelope;
+  const after = a.active(1.1 + 0.000001, s)[0].envelope;
+  assert.ok(Math.abs(before - after) < 0.00001);
+});
+
+test('wired chunks have consecutive addresses, no virtual pixels in a gap, and spatial arrival timing', () => {
+  const plan = layout(
+    [
+      [0, 0],
+      [7, 0],
+      [7, 2],
+      [0, 2],
+    ],
+    [['s', [0.2, 0.2]]],
+    [
+      [
+        'wired',
+        [
+          [0.2, 0],
+          [1.2, 0],
+        ],
+        10,
+      ],
+    ],
+  );
+  plan.strips[0].chunks = [
+    {
+      points: [
+        [4.2, 0],
+        [5.2, 0],
+      ],
+      count: 10,
+    },
+  ];
+  const c = compileLayout(plan);
+  assert.equal(c.pixels.length, 20);
+  assert.deepEqual(
+    c.pixels.map((p) => p.address),
+    Array.from({ length: 20 }, (_, i) => i),
+  );
+  assert.ok(c.pixels.every((p) => p.position[0] < 1.2 || p.position[0] > 4.2));
+  const field = c.distances.get('s');
+  assert.ok(field[10] - field[9] > 2.9);
+  const a = new Activity();
+  a.trigger('s', 0, settings);
+  const wave = render(a, 0.5, settings, c);
+  assert.ok(wave.frame[9] > 0);
+  assert.equal(wave.frame[10], 0);
+  plan.strips[0].reversed = true;
+  const reversed = compileLayout(plan);
+  assert.deepEqual(
+    reversed.pixels.map((p) => p.address),
+    Array.from({ length: 20 }, (_, i) => 19 - i),
+  );
+  assert.deepEqual(reversed.distances.get('s'), field);
+});
+
+test('wired chunk address ranges participate in overlap validation', () => {
+  const plan = layout(
+    [
+      [0, 0],
+      [6, 0],
+      [6, 2],
+      [0, 2],
+    ],
+    [],
+    [
+      [
+        'a',
+        [
+          [0, 0],
+          [1, 0],
+        ],
+        10,
+      ],
+      [
+        'b',
+        [
+          [0, 2],
+          [1, 2],
+        ],
+        10,
+      ],
+    ],
+  );
+  plan.strips[0].chunks = [
+    {
+      points: [
+        [2, 0],
+        [3, 0],
+      ],
+      count: 10,
+    },
+  ];
+  plan.strips[1].controller = 'a';
+  plan.strips[1].firstIndex = 15;
+  assert.throws(() => compileLayout(plan), /Overlapping pixel/);
+});

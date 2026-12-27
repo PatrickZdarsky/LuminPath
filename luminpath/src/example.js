@@ -1,0 +1,82 @@
+export const exampleLayout = {
+  version: 1,
+  name: 'S-shaped hallway',
+  boundary: [
+    [0.8, 0.5],
+    [7.2, 0.5],
+    [7.2, 4.7],
+    [3.1, 4.7],
+    [3.1, 6.6],
+    [5.5, 6.6],
+    [5.5, 8],
+    [1.6, 8],
+    [1.6, 3.3],
+    [5.8, 3.3],
+    [5.8, 1.9],
+    [0.8, 1.9],
+  ],
+  obstacles: [],
+  strips: [
+    {
+      id: 'strip-a',
+      name: 'Outer ceiling edge',
+      controller: 'WLED A',
+      firstIndex: 0,
+      count: 140,
+      reversed: false,
+      points: [
+        [0.8, 0.5],
+        [3.2, 0.5],
+      ],
+      chunks: [
+        {
+          count: 940,
+          points: [
+            [3.8, 0.5],
+            [7.2, 0.5],
+            [7.2, 4.7],
+            [3.1, 4.7],
+            [3.1, 6.6],
+            [5.5, 6.6],
+          ],
+        },
+      ],
+    },
+    {
+      id: 'strip-b',
+      name: 'Inner ceiling edge',
+      controller: 'WLED B',
+      firstIndex: 0,
+      count: 1080,
+      reversed: true,
+      points: [
+        [0.8, 1.9],
+        [5.8, 1.9],
+        [5.8, 3.3],
+        [1.6, 3.3],
+        [1.6, 8],
+        [5.5, 8],
+      ],
+    },
+  ],
+  sensors: [
+    { id: 'sensor-a', name: 'Entrance', position: [1.3, 1.2], entity: '' },
+    { id: 'sensor-b', name: 'First bend', position: [6.5, 2.5], entity: '' },
+    { id: 'sensor-c', name: 'Middle bend', position: [2.4, 4.05], entity: '' },
+    { id: 'sensor-d', name: 'Far end', position: [5, 7.3], entity: '' },
+  ],
+};
+
+export const defaultSettings = {
+  effect: 'flood',
+  speed: 5,
+  rise: 0.25,
+  hold: 8,
+  fade: 2,
+  motionDuration: 0.5,
+  walkInterval: 0.65,
+  brightness: 45,
+  minimum: 1,
+  color: '#ffc58c',
+  maxSpacing: 0.35,
+};

@@ -1,0 +1,134 @@
+export const smoothstep = (value) => {
+  const t = Math.max(0, Math.min(1, value));
+  return t * t * (3 - 2 * t);
+};
+
+function releaseLevel(source, time, settings) {
+  const release = source.until + settings.hold;
+  const recovery = (at) =>
+    source.recoveryLevel +
+    (1 - source.recoveryLevel) * smoothstep((at - source.recoveryAt) / settings.rise);
+  if (!source.occupied && time >= release)
+    return recovery(release) * (1 - smoothstep((time - release) / settings.fade));
+  return recovery(time);
+}
+
+export class Activity {
+  sources = new Map();
+  trigger(id, time, settings, duration = settings.motionDuration) {
+    const old = this.sources.get(id);
+    if (old && (old.occupied || time < old.until + settings.hold + settings.fade)) {
+      const level = releaseLevel(old, time, settings);
+      old.until = Math.max(old.until, time + duration);
+      old.recoveryAt = time;
+      old.recoveryLevel = level;
+    } else {
+      this.sources.set(id, {
+        id,
+        started: time,
+        until: time + duration,
+        recoveryLevel: 1,
+        recoveryAt: time,
+      });
+    }
+  }
+  setOccupied(id, time, occupied, settings) {
+    const source = this.sources.get(id);
+    if (occupied) {
+      if (source?.occupied) return false;
+      this.trigger(id, time, settings, 0);
+      this.sources.get(id).occupied = true;
+      return true;
+    }
+    if (!source?.occupied) return false;
+    source.occupied = false;
+    source.until = time;
+    return true;
+  }
+  active(time, settings) {
+    return [...this.sources.values()]
+      .filter((source) => source.occupied || time < source.until + settings.hold + settings.fade)
+      .map((source) => ({ ...source, envelope: releaseLevel(source, time, settings) }));
+  }
+  clear() {
+    this.sources.clear();
+  }
+}
+
+function flood({ compiled, sources, time, settings }, target) {
+  for (const source of sources) {
+    const distances = compiled.distances.get(source.id);
+    if (!distances) continue;
+    for (let i = 0; i < target.length; i++) {
+      const age = time - source.started - distances[i] / settings.speed;
+      target[i] = Math.max(target[i], smoothstep(age / settings.rise) * source.envelope);
+    }
+  }
+}
+
+function ripple({ compiled, sources, time, settings }, target) {
+  for (const source of sources) {
+    const distances = compiled.distances.get(source.id);
+    if (!distances) continue;
+    for (let i = 0; i < target.length; i++) {
+      const age = time - source.started - distances[i] / settings.speed;
+      const pulse =
+        Number.isFinite(age) && age > 0
+          ? smoothstep(age / settings.rise) * (1 - smoothstep((age - settings.rise) / 1.2))
+          : 0;
+      target[i] = Math.max(target[i], pulse * source.envelope);
+    }
+  }
+}
+
+export const effects = { flood, ripple };
+
+// The profile fixes the sparse mask; the moving front only changes the selected pixels' intensity.
+export function renderFrame(compiled, sources, time, settings, mode = 'auto') {
+  const levels = new Float32Array(compiled.pixels.length);
+  if (mode === 'manual') levels.fill(1);
+  else if (mode !== 'off')
+    (effects[settings.effect] || effects.flood)({ compiled, sources, time, settings }, levels);
+  const brightness = settings.brightness / 100;
+  const minimum = settings.minimum / 100;
+  const frame = new Float32Array(levels.length);
+  if (brightness <= 0) return { frame, levels, lit: 0, average: 0, sparse: 1 };
+  let lit = 0,
+    sum = 0,
+    sparse = 1;
+  for (let i = 0; i < levels.length; i++) {
+    const pixel = compiled.pixels[i];
+    let output = brightness;
+    if (minimum > brightness) {
+      const desired = Math.max(1, Math.round(minimum / brightness));
+      const maximum = Math.max(1, Math.floor(settings.maxSpacing / pixel.spacing));
+      const interval = Math.min(desired, maximum);
+      sparse = Math.max(sparse, interval);
+      output = pixel.stripIndex % interval === 0 ? minimum : 0;
+    }
+    frame[i] = output * levels[i];
+    if (frame[i] > 0.00001) lit++;
+    sum += frame[i];
+  }
+  return { frame, levels, lit, average: frame.length ? sum / frame.length : 0, sparse };
+}
+
+export function controllerFrames(compiled, frame, color) {
+  const buffers = new Map();
+  for (const pixel of compiled.pixels) {
+    const length = (pixel.address + 1) * 3;
+    if ((buffers.get(pixel.controller) || 0) < length) buffers.set(pixel.controller, length);
+  }
+  for (const [id, length] of buffers) buffers.set(id, new Uint8Array(length));
+  const rgb = color
+    .slice(1)
+    .match(/.{2}/g)
+    .map((value) => parseInt(value, 16));
+  compiled.pixels.forEach((p, i) => {
+    const buffer = buffers.get(p.controller);
+    rgb.forEach(
+      (value, channel) => (buffer[p.address * 3 + channel] = Math.round(value * frame[i])),
+    );
+  });
+  return buffers;
+}

@@ -1,0 +1,54 @@
+# LuminPath
+
+LuminPath is a local spatial lighting controller for addressable LED strips. Model a hallway or room, position motion sensors and illuminated strips, then render effects that follow the floor geometry. WLED devices receive DDP RGB frames and ESPHome devices receive DNRGB RGB frames.
+
+## First launch
+
+1. Start the LuminPath app and enable **Show in sidebar** on its Home Assistant app page. Open **LuminPath** from the sidebar or choose **Open Web UI**.
+2. Open **Home Assistant** in the editor. The Supervisor manages the API connection automatically. Wait for the available entity count. No long-lived access token is required.
+3. If an MQTT broker app is installed and available to the Supervisor, LuminPath discovers its connection details automatically. Ensure Home Assistant's MQTT integration uses that broker. If no service is available, enter a broker URL and credentials in LuminPath; sensor input works independently of MQTT. Use **Use Supervisor MQTT** to return to automatic discovery after manually configuring a broker.
+4. Open **Edit layout** and draw your floor plan. Select each sensor and choose the corresponding Home Assistant entity in the inspector. Use active-state triggering for binary motion/occupancy sensors and state-change triggering for event entities. Save the layout to the app's persistent storage.
+5. For ESPHome, follow the setup below. For WLED, under **Hardware**, select **WLED / DDP** for each physical controller and enter its reachable IP address or hostname and real LED count. Use **Read device info** and **Identify LED** to check the configuration. The initial example uses virtual controllers and can be safely simulated without hardware.
+6. For WLED, configure WLED's UDP realtime reception and a finite realtime timeout, with a known fallback mode. Start live output only when ready to test hardware. The default DDP destination port is 4048. [WLED realtime settings](https://kno.wled.ge/features/settings/)
+7. Under **Home Assistant**, choose **Apply layout & start** to enable unattended automation. Closing the sidebar does not stop it. **Monitor active layout** opens the current server state and **Stop automation** releases the hardware stream. The applied installation resumes on app restart if enabled.
+
+## ESPHome output
+
+Add the top-level `wled:` component and append the effect below to your existing addressable light. Keep your existing platform, pin, LED count and other effects. This is a configuration fragment. [ESPHome WLED effect](https://esphome.io/components/light/#wled-effect)
+
+```yaml
+wled:
+
+light:
+  - platform: esp32_rmt_led_strip
+    # Keep your existing light settings here
+    effects:
+      - wled:
+          name: LuminPath
+          port: 21324
+          blank_on_start: true
+```
+
+1. Install the updated ESPHome firmware. Turn on the light and select the **LuminPath** effect. Keep it selected while streaming. An HA automation can select it after a device restart.
+2. In LuminPath **Hardware**, choose **ESPHome / DNRGB** for the relevant controller. Enter the device IP, the light's addressable LED count and matching UDP port (default 21324). Use a separate port for each light on the same ESPHome device.
+3. Use **Identify LED** to check the physical address. Use **Apply settings** and **Save layout**, then start live output or apply HA automation. The ESPHome receiver accepts RGB frames in blocks of up to 480 pixels from LuminPath. A missing section of strip takes no addresses.
+4. After the last packet the effect blanks the strip in about one second. To resume a different ESPHome effect, select it on the device. [ESPHome receiver implementation](https://api-docs.esphome.io/wled__light__effect_8cpp_source)
+
+## Home Assistant controls
+
+When MQTT is available, discovery publishes a LuminPath device with linked entities for a managed light, lighting mode (auto/manual/off), brightness profile (day/evening/night/custom), spatial effect, exact brightness percentage, speed, hold/release timing, and diagnostics. The HA light's ON action selects manual illumination and OFF disables lighting. Choose **auto** to resume sensor-driven effects. Use HA automations to choose a profile or percentage based on time windows, sun elevation or other conditions.
+
+## Storage and upgrade
+
+The app stores draft plans, applied configuration, MQTT settings and stable discovery IDs in `/data/luminpath/config.json`. Backups of the app include this directory. The Supervisor-provided HA token and auto-discovered MQTT credentials are used in memory and refreshed on startup instead of being stored in layout exports. Keep manual MQTT credentials in the protected app storage. Replacing the source folder and rebuilding does not change the app's private data as long as its slug stays the same.
+
+The app uses authenticated Home Assistant ingress only and exposes no host HTTP port. WLED, ESPHome and any external MQTT broker must be reachable from the Home Assistant app network; use controller IPs if local hostnames cannot be resolved.
+
+## Troubleshooting
+
+- If MQTT discovery is unavailable, install/configure the MQTT integration and a broker, or specify an external broker in the editor. LuminPath retries Supervisor service lookup periodically.
+- If device information shows the wrong pixel count, adjust the WLED mapping or the floor-plan strip addresses before sending.
+- If a controller doesn't respond to its hostname, try its IPv4 address. DDP transmission counters indicate local UDP transmission; use WLED device info and physical observation to confirm delivery.
+- If the editor does not appear, verify the app is running and enable Show in sidebar. Inspect its log on the app page for startup errors.
+
+This is the experimental app version. A real HA/WLED installation still needs commissioning to verify timings, channel mapping and fallback behavior.

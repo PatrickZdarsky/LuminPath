@@ -1,0 +1,21 @@
+{
+  "name": "luminpath",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test",
+    "package:ha": "python3 scripts/package-addon.py"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "mqtt": "5.18.1"
+  },
+  "devDependencies": {
+    "aedes": "2.1.0",
+    "ws": "8.23.4"
+  }
+}

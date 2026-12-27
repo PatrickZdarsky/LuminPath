@@ -1,0 +1,8 @@
+{
+  "private": true,
+  "scripts": {
+    "start": "npm --prefix luminpath run start",
+    "test": "npm --prefix luminpath run test",
+    "package:ha": "npm --prefix luminpath run package:ha"
+  }
+}

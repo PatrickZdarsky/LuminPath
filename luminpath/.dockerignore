@@ -1,0 +1,9 @@
+node_modules
+.data
+.git
+.gitignore
+dist
+scripts
+tests
+docs
+*.zip
