@@ -1484,6 +1484,7 @@ function updateProfiles(next) {
 setupProfiles(
   () => profiles,
   () => settings,
+  () => layout.sensors,
   (status) => {
     haUI.status = status;
     haUI.update();

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.0
+
+- Added optional local brightness boosts per profile, triggered by a single layout sensor with configurable reach.
+
 ## 0.5.0
 
 - Added editable brightness and color profiles with custom names, persistent storage and automatic MQTT selector updates.

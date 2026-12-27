@@ -1346,3 +1346,19 @@ button:disabled {
 .ha-entity-picker small {
   margin: 0;
 }
+.boost-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+.boost-fields {
+  border: 0;
+  margin: 12px 0 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr);
+  gap: 8px;
+}
+.boost-fields[hidden] { display: none; }
+.boost-fields small { grid-column: 1 / -1; }

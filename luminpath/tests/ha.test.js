@@ -331,7 +331,12 @@ test('HA motion, rapid succession, MQTT controls and persisted unattended restar
     await until(() => messages.get(`${base}/profile/state`) === 'Late walk');
     assert.equal(runtime.session.settings.color, late.color);
     assert.equal(runtime.session.settings.brightness, 0.2);
-    const edited = { ...late, brightness: 3.5, color: whiteColor(6500) };
+    const edited = {
+      ...late,
+      brightness: 3.5,
+      color: whiteColor(6500),
+      boost: { sensorId: 'sensor-a', distance: 2, brightness: 8 },
+    };
     automation.saveProfiles({ profiles: [...defaultProfiles, edited] });
     await until(() => messages.get(`${base}/brightness/state`) === '3.5');
     assert.equal(runtime.session.settings.color, edited.color);
@@ -351,11 +356,13 @@ test('HA motion, rapid succession, MQTT controls and persisted unattended restar
     assert.equal(runtime.session.mode, 'auto');
     assert.equal(runtime.session.settings.color, edited.color);
     assert.equal(automation.installation.profile, 'Late walk');
+    assert.deepEqual(runtime.session.boost, edited.boost);
     assert.deepEqual(automation.status().automation.profiles.at(-1), edited);
     automation.saveProfiles({ profiles: defaultProfiles });
     await until(() => !JSON.parse(messages.get(profileTopic)).options.includes('Late walk'));
     assert.equal(automation.installation.profile, 'custom');
     assert.equal(runtime.session.settings.color, edited.color);
+    assert.equal(runtime.session.boost, undefined);
     assert.ok(runtime.session.activity.sources.get('sensor-b')?.occupied);
     const revised = structuredClone(layout);
     revised.sensors[0].name = 'Renamed detector';

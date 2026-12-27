@@ -84,29 +84,44 @@ function ripple({ compiled, sources, time, settings }, target) {
 export const effects = { flood, ripple };
 
 // The profile fixes the sparse mask; the moving front only changes the selected pixels' intensity.
-export function renderFrame(compiled, sources, time, settings, mode = 'auto') {
+export function renderFrame(compiled, sources, time, settings, mode = 'auto', boost) {
   const levels = new Float32Array(compiled.pixels.length);
   if (mode === 'manual') levels.fill(1);
   else if (mode !== 'off')
     (effects[settings.effect] || effects.flood)({ compiled, sources, time, settings }, levels);
+  const source = mode === 'auto' && boost && sources.find((s) => s.id === boost.sensorId);
+  const distances = source && compiled.distances.get(source.id);
+  let local;
+  if (distances && boost.brightness > settings.brightness) {
+    local = new Float32Array(levels.length);
+    effects[settings.effect]({ compiled, sources: [source], time, settings }, local);
+  }
   const brightness = settings.brightness / 100;
   const minimum = settings.minimum / 100;
   const frame = new Float32Array(levels.length);
-  if (brightness <= 0) return { frame, levels, lit: 0, average: 0, sparse: 1 };
+  if (!local && brightness <= 0) return { frame, levels, lit: 0, average: 0, sparse: 1 };
   let lit = 0,
     sum = 0,
     sparse = 1;
+  function mask(pixel, level) {
+    if (level === 0 || level >= minimum) return level;
+    const desired = Math.max(1, Math.round(minimum / level));
+    const maximum = Math.max(1, Math.floor(settings.maxSpacing / pixel.spacing));
+    const interval = Math.min(desired, maximum);
+    sparse = Math.max(sparse, interval);
+    return pixel.stripIndex % interval === 0 ? minimum : 0;
+  }
   for (let i = 0; i < levels.length; i++) {
     const pixel = compiled.pixels[i];
-    let output = brightness;
-    if (minimum > brightness) {
-      const desired = Math.max(1, Math.round(minimum / brightness));
-      const maximum = Math.max(1, Math.floor(settings.maxSpacing / pixel.spacing));
-      const interval = Math.min(desired, maximum);
-      sparse = Math.max(sparse, interval);
-      output = pixel.stripIndex % interval === 0 ? minimum : 0;
-    }
+    const output = mask(pixel, brightness);
     frame[i] = output * levels[i];
+    if (local && distances[i] < boost.distance) {
+      // Fade inside the configured boundary. Other sources only contribute the baseline.
+      const edge = smoothstep((boost.distance - distances[i]) / Math.min(0.5, boost.distance / 2));
+      const peak = mask(pixel, boost.brightness / 100);
+      const boosted = output + (peak - output) * edge;
+      frame[i] = Math.max(frame[i], boosted * local[i]);
+    }
     if (frame[i] > 0.00001) lit++;
     sum += frame[i];
   }

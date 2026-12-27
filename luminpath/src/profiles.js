@@ -8,7 +8,7 @@ export function validateProfiles(profiles) {
   if (!Array.isArray(profiles) || !profiles.length || profiles.length > 32)
     throw new Error('Save between 1 and 32 profiles.');
   const names = new Set(['custom']);
-  return profiles.map(({ name, brightness, color }) => {
+  return profiles.map(({ name, brightness, color, boost }) => {
     if (
       typeof name !== 'string' ||
       !name.trim() ||
@@ -29,7 +29,25 @@ export function validateProfiles(profiles) {
       throw new Error('Use a brightness between 0 and 100% in steps of 0.1%.');
     if (typeof color !== 'string' || !/^#[0-9a-f]{6}$/i.test(color))
       throw new Error('Choose a valid color.');
-    return { name, brightness, color: color.toLowerCase() };
+    const result = { name, brightness, color: color.toLowerCase() };
+    if (boost) {
+      if (typeof boost.sensorId !== 'string' || !boost.sensorId.trim())
+        throw new Error('Choose a sensor for the local boost.');
+      if (!Number.isFinite(boost.distance) || boost.distance <= 0)
+        throw new Error('Set a positive boost distance.');
+      if (
+        !Number.isFinite(boost.brightness) ||
+        boost.brightness <= brightness ||
+        boost.brightness > 100
+      )
+        throw new Error('Boost brightness must exceed hallway brightness and stay within 100%.');
+      result.boost = {
+        sensorId: boost.sensorId,
+        distance: boost.distance,
+        brightness: boost.brightness,
+      };
+    }
+    return result;
   });
 }
 

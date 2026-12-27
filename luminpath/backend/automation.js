@@ -223,12 +223,19 @@ export class Automation {
       }
     }
   }
+  updateBoost() {
+    if (!this.running) return;
+    this.runtime.session.boost = this.store.data.profiles.find(
+      (p) => p.name === this.installation.profile,
+    )?.boost;
+  }
   startSession(installation) {
     const { layout, settings, controllers, fps, mode } = installation;
     const result = this.runtime.start(
       { layout, settings, controllers, fps },
       { unattended: true, mode },
     );
+    this.updateBoost();
     this.error = null;
     this.reconcile();
     this.mqtt.publishState(true);
@@ -321,6 +328,7 @@ export class Automation {
         result.settings,
         this.installation.profile,
       );
+      this.updateBoost();
       this.store.save();
     }
     this.mqtt.publishState(true);
@@ -355,6 +363,7 @@ export class Automation {
       throw error;
     }
     if (this.running) this.runtime.session.settings = data.installation.settings;
+    this.updateBoost();
     this.mqtt.publishState(true);
     return this.status();
   }
@@ -409,6 +418,7 @@ export class Automation {
     installation.settings = settings;
     installation.mode = mode;
     installation.profile = profile;
+    this.updateBoost();
     this.runtime.setMode(mode);
     if (mode === 'auto') this.reconcile();
     this.store.save();

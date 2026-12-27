@@ -328,3 +328,26 @@ test('wired chunk address ranges participate in overlap validation', () => {
   plan.strips[1].firstIndex = 15;
   assert.throws(() => compileLayout(plan), /Overlapping pixel/);
 });
+
+test('only the entrance sensor boosts its area, independently of other motion', () => {
+  const night = { ...settings, brightness: 0.5, minimum: 1 };
+  const boost = { sensorId: 'sensor-a', distance: 2, brightness: 8 };
+  const source = (id) => ({ id, started: 0, envelope: 1 });
+  const door = source('sensor-a'),
+    other = source('sensor-b');
+  const run = (sources, mode = 'auto') =>
+    renderFrame(compiled, sources, 30, night, mode, boost).frame;
+  const baseline = run([other]);
+  const both = run([door, other]);
+  const distances = compiled.distances.get(door.id);
+  const near = distances.findIndex((d) => d < 1.5);
+  assert.ok(near >= 0);
+  assert.ok(baseline[near] <= 0.01);
+  assert.ok(Math.abs(both[near] - 0.08) < 0.00001);
+  for (const [i, d] of distances.entries()) {
+    if (d >= 2) assert.equal(both[i], baseline[i]);
+  }
+  assert.deepEqual(run([other]), baseline);
+  assert.ok(run([door], 'off').every((v) => v === 0));
+  assert.ok(run([door], 'manual').every((v) => v <= 0.01));
+});

@@ -252,6 +252,7 @@ export class LiveRuntime {
       session.time,
       session.settings,
       session.mode,
+      session.boost,
     );
     session.lit = result.lit;
     const frames = controllerFrames(session.compiled, result.frame, session.settings.color);

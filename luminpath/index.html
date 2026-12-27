@@ -426,6 +426,20 @@
           <button type="button" class="danger">Remove</button>
         </div>
         <div class="profile-color"></div>
+        <label class="boost-toggle"><input type="checkbox" /> Local sensor boost</label>
+        <fieldset class="boost-fields" hidden disabled>
+          <label class="field">Trigger sensor<select required></select></label>
+          <label class="field"
+            >Boost (%)<input type="number" min="0.1" max="100" step="0.1" required
+          /></label>
+          <label class="field"
+            >Reach (m)<input type="number" min="0.1" step="0.1" required
+          /></label>
+          <small class="controller-note"
+            >Only this sensor brightens its surroundings. Other sensors use the profile brightness
+            throughout.</small
+          >
+        </fieldset>
       </section>
     </template>
     <script type="module" src="./src/app.js"></script>

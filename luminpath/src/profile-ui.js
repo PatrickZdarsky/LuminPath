@@ -46,7 +46,7 @@ export function colorPicker(container, onChange = () => {}) {
   };
 }
 
-export function setupProfiles(getProfiles, getSettings, onSaved) {
+export function setupProfiles(getProfiles, getSettings, getSensors, onSaved) {
   const dialog = $('profiles-dialog');
   const rows = $('profile-rows');
   let previous;
@@ -57,6 +57,23 @@ export function setupProfiles(getProfiles, getSettings, onSaved) {
     brightness.value = profile.brightness;
     const picker = colorPicker(row.querySelector('.profile-color'));
     picker.set(profile.color);
+    const toggle = row.querySelector('.boost-toggle input');
+    const fields = row.querySelector('fieldset');
+    const sensor = fields.querySelector('select');
+    sensor.add(new Option('Choose a sensor…', ''));
+    for (const item of getSensors()) sensor.add(new Option(item.name, item.id));
+    const boost = profile.boost;
+    if (boost && ![...sensor.options].some((option) => option.value === boost.sensorId))
+      sensor.add(new Option('Missing sensor — choose another', boost.sensorId));
+    sensor.value = boost?.sensorId || '';
+    const [peak, reach] = fields.querySelectorAll('input');
+    peak.value = boost?.brightness ?? Math.min(100, Math.max(8, profile.brightness + 1));
+    reach.value = boost?.distance ?? 2;
+    toggle.checked = Boolean(boost);
+    toggle.onchange = () => {
+      fields.hidden = fields.disabled = !toggle.checked;
+    };
+    toggle.onchange();
     row.querySelector('button').onclick = () => row.remove();
     rows.append(row);
     return name;
@@ -79,7 +96,16 @@ export function setupProfiles(getProfiles, getSettings, onSaved) {
       const profiles = validateProfiles(
         [...rows.children].map((row) => {
           const [name, brightness] = row.querySelectorAll('input');
+          const fields = row.querySelector('fieldset');
+          const [peak, reach] = fields.querySelectorAll('input');
           return {
+            boost: fields.disabled
+              ? undefined
+              : {
+                  sensorId: fields.querySelector('select').value,
+                  brightness: peak.valueAsNumber,
+                  distance: reach.valueAsNumber,
+                },
             name: name.value,
             brightness: brightness.valueAsNumber,
             color: row.querySelector('input[type=color]').value,
