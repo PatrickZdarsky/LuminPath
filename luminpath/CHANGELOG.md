@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.0
+
+- Replaced browser simulation and motion injection with an automatic live view of the latest RGB frames sent by each controller.
+- Kept layout editing available while automation runs and added MQTT discovery guidance.
+
 ## 0.2.0
 
 - Added ESPHome RGB output via DNRGB, including wired chunks, LED identification and mixed WLED and ESPHome installations.

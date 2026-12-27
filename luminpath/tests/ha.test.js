@@ -212,6 +212,17 @@ test('HA motion, rapid succession, MQTT controls and persisted unattended restar
       runtime.session.activity.active(runtime.session.time, runtime.session.settings).length,
       1,
     );
+    await until(() => runtime.session.outputs.get('WLED A').slot.lastFrame?.some(Boolean));
+    const rgb = Buffer.from(automation.monitor().rgb, 'base64');
+    const { pixels } = runtime.session.compiled;
+    assert.equal(rgb.length, pixels.length * 3);
+    for (const [index, pixel] of pixels.entries()) {
+      const sent = runtime.session.outputs.get(pixel.controller).slot.adapter.frame;
+      assert.deepEqual(
+        rgb.subarray(index * 3, index * 3 + 3),
+        Buffer.from(sent.subarray(pixel.address * 3, pixel.address * 3 + 3)),
+      );
+    }
     const first = runtime.session.activity.sources.get('sensor-a').started;
     fake.change('binary_sensor.bend', 'on');
     fake.change('binary_sensor.entrance', 'on');

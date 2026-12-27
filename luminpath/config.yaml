@@ -1,5 +1,5 @@
 name: LuminPath
-version: "0.2.0"
+version: "0.3.0"
 slug: luminpath
 description: "Spatial addressable lighting editor, motion effects for WLED and ESPHome."
 url: https://github.com/PatrickZdarsky/LuminPath

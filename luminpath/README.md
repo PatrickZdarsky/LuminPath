@@ -16,8 +16,8 @@ The first installation is an approximately 18 m S-shaped apartment hallway with 
 - A wall-aware propagation engine that calculates distances through the room.
 - Replaceable effects that consume geometry and sensor activity. Spatial waves from rapid successive or simultaneous detections grow independently and merge seamlessly into a single lighting scene.
 - Time, illuminance and Home Assistant entity-based brightness profiles, including stable sparse-pixel dimming below the usable minimum LED intensity.
-- A visual editor with a real-time simulation, motion injection, hardware mapping mode and diagnostic event history.
-- Interchangeable output adapters, WLED via DDP, ESPHome via DNRGB and a virtual simulator. Home Assistant app (formerly add-on) packaging provides installation and ingress, with a standalone container also supported by the design.
+- A visual editor with a live view, hardware mapping and diagnostic event history.
+- Interchangeable output adapters, WLED via DDP, ESPHome via DNRGB and a virtual output. Home Assistant app (formerly add-on) packaging provides installation and ingress, with a standalone container also supported by the design.
 
 ```mermaid
 flowchart LR
@@ -35,7 +35,7 @@ flowchart LR
 
 ## Implementation principles
 
-One service, one rendering loop, one configuration file. Prefer ordinary functions and data structures, with small explicit extension points for effects and hardware protocols. The simulator uses the real renderer. Use Home Assistant for entity states and automation instead of duplicating its infrastructure. Add dependencies or new subsystems only when the working implementation needs them.
+One service, one rendering loop, one configuration file. Prefer ordinary functions and data structures, with small explicit extension points for effects and hardware protocols. The live view reads the latest RGB frames sent by each output. Use Home Assistant for entity states and automation instead of duplicating its infrastructure. Add dependencies or new subsystems only when the working implementation needs them.
 
 ## Planning documents
 
@@ -58,7 +58,7 @@ If you have a plan in the standalone editor, export it as JSON and import it int
 
 The app accepts HTTP requests only from the Supervisor ingress peer. No HTTP port is published on the HA host. The server process runs without root privileges after initializing private storage. For more information see the official [local app installation guide](https://contributors.home-assistant.io/apps/first-app/), [ingress](https://contributors.home-assistant.io/apps/guides/ingress/) and [Supervisor communication](https://contributors.home-assistant.io/apps/guides/communication/).
 
-## Run the simulator
+## Run the editor
 
 Requires Node.js 22 or newer. Install dependencies once (the MQTT client is used for Home Assistant discovery; the editor and renderer use native JavaScript).
 
@@ -69,14 +69,14 @@ npm start
 
 Open [http://localhost:4173](http://localhost:4173). The example loads immediately with two ceiling-edge strips (2,160 addressable pixels), including a 0.6 m wired gap, four motion sensors and an adjustable S-shaped floor plan.
 
-- Click any motion sensor, use **Trigger all**, or choose **Walk through**. Adjust the walk trigger interval to test rapid succession, and replay the recorded sequence.
+- Link a sensor and start HA automation to see the live output. Virtual controllers allow testing with real HA events before connecting strips.
 - Change the effect, wave speed, rise/hold/release timing, or brightness profile in the inspector. Night mode demonstrates the stable sparse-pixel mask. The display makes very dim pixels visible for debugging.
 - Use **Distance map** to inspect the shortest-path field for the last selected sensor.
 - Under **Edit layout**, select an edge and use **+ Corner** to split it, or select a vertex and use **− Corner** (or Delete). Add rectangular recesses/extensions and remove steps using the inspector. With 90° snap active, removing a bend may remove an adjacent bend to preserve right angles.
 - Click a dimension label to enter an exact wall or strip-segment length in meters. During drawing, enter **Next segment length** and click in the desired direction. The editor displays measured lengths, including the lengths of uneven hallway walls. Dimensions can be hidden from the toolbar.
 - Select a strip to see data direction arrows, reverse its address order, and edit its illuminated chunk. **Add wired chunk** lets you draw the next lit run from its data input to its output, with a dashed gap to the previous run. A gap uses no LED addresses; spatial distances through the floor plan still determine arrival times. Each chunk has an independent pixel count and path, and the strip shares one controller and continuous address range.
-- Drag orthogonal wall edges, corner handles or sensors; draw new floor polygons, obstacles and strip paths. Use **New empty plan** in the floor inspector to start from scratch. Geometry and mapping errors are shown before simulation is allowed.
-- Save to this browser or export/import a JSON file to transfer floor plans and simulation settings.
+- Drag orthogonal wall edges, corner handles or sensors; draw new floor polygons, obstacles and strip paths. Use **New empty plan** in the floor inspector to start from scratch. Geometry and mapping errors are shown before applying a layout.
+- Save to this browser or export/import a JSON file to transfer floor plans and effect settings.
 
 ## Connect ESPHome
 
@@ -85,10 +85,10 @@ See [ESPHome setup](DOCS.md#esphome-output) for the addressable light configurat
 ## Connect WLED and send a live animation
 
 1. In WLED, configure the actual addressable LED count and pixel mapping. In **Sync settings → Realtime**, enable UDP realtime reception, use a finite timeout (for example 2–3 seconds), and check main-segment-only, LED map and realtime offset settings against the layout. Choose a known normal-mode preset for fallback. Preserve the controller's existing power limit. For LuminPath-controlled brightness, verify how WLED applies its realtime brightness and gamma settings. [WLED realtime settings](https://kno.wled.ge/features/settings/)
-2. In LuminPath, open **Hardware**. Each controller ID referenced by a strip has its own output adapter. Select **WLED / DDP** and enter its hostname or IPv4 address, physical pixel count, UDP port (WLED default `4048`) and HTTP port (normally `80`). Multiple strips/chunks on one controller share its address space. Leave other controllers on **Virtual preview** when testing just one device.
+2. In LuminPath, open **Hardware**. Each controller ID referenced by a strip has its own output adapter. Select **WLED / DDP** and enter its hostname or IPv4 address, physical pixel count, UDP port (WLED default `4048`) and HTTP port (normally `80`). Multiple strips/chunks on one controller share its address space. Leave other controllers on **Virtual output** when testing just one device.
 3. Click **Read device info** to compare the actual advertised LED count, firmware and current realtime mode. If needed, adopt the reported count and adjust the layout. Click **Identify LED** to send a single low-level index for two seconds and confirm the wiring direction. These actions run only when selected. The DDP stream owns the full configured address range; unmapped LEDs receive black.
-4. Set an output FPS (start with 20–30), then click **Start live output**. Trigger individual sensors, **Trigger all**, **Walk through**, or replay motion. The Node service renders the same geometry and effect code as the offline simulator and sends address-ordered RGB frames using UDP DDP. The browser previews the service's current simulation state. While live, layout changes require stopping output first.
-5. Click **Hardware** to see frame/packet/error counters and query WLED device info. UDP send success indicates local transmission and has no receipt acknowledgement. **Stop output** releases streaming; the WLED realtime timeout restores its normal operation. Closing or refreshing the commissioning tab releases live output, with a 10-second server-side heartbeat timeout as fallback.
+4. Set the output rate (start with 20–30 FPS), apply hardware settings and start automation through **Home Assistant**. The live view follows the RGB frames sent by each controller.
+5. Check packet counters and errors in **Hardware**. UDP has no delivery acknowledgement. Use **Stop automation** to release the controllers for their fallback modes.
 6. Use **Apply settings** to configure without sending and **Save layout** to persist controller settings in your browser. Export/import also carries controller definitions. Start streaming explicitly after loading any layout.
 
 The DDP adapter uses protocol version 1, RGB8, payload chunks of 1,440 bytes (480 pixels), byte offsets, a wrapping sequence counter and the push flag on the last datagram of each frame. See the [DDP specification](https://www.3waylabs.com/ddp/) and [WLED DDP interface](https://kno.wled.ge/interfaces/ddp/). The first implementation sends RGB; independent RGBW white-channel rendering and on-device calibration remain to be verified on actual hardware. The service defaults to loopback access for commissioning.
@@ -100,7 +100,7 @@ The Home Assistant app automatically configures its own HA connection. For the s
 1. In Home Assistant, open your user profile and create a long-lived access token. Open **Home Assistant** in LuminPath, enter the HA base URL (such as `http://homeassistant.local:8123`) and the token, and click **Connect / save**. Wait until the connection shows its available entity count. The backend connects to the [Home Assistant WebSocket API](https://developers.home-assistant.io/docs/api/websocket/).
 2. In **Edit layout**, select a motion sensor marker. Search by entity name or ID, then select the entity directly from the picker. Normal motion, occupancy and presence binary sensors use **Active state (occupancy)** with active state `on`. Other state-based sensors can use a configured active state, and event entities can use **State change (event)**. The entity ID is part of the layout. Occupied sensors keep their own wave alive until they clear, then use the existing hold/release timing. A disconnect or unavailable state releases the occupied source and reconnect synchronizes the current state.
 3. In the **Home Assistant** dialog, optionally enter your MQTT broker URL (for example `mqtt://homeassistant.local:1883`), username and password. Click **Connect / discover**. LuminPath publishes a device with stable IDs, retained discovery/state and availability topics. The broker-backed HA discovery integration creates the entities automatically.
-4. Configure the strips/controllers in **Hardware** and use **Apply settings**, leaving controllers virtual if testing HA alone. In **Home Assistant**, click **Apply layout & start**. The layout, active settings and enabled status are saved by the server, and the renderer switches to unattended HA-driven operation. Closing or refreshing the browser will not stop automation. The service must stay running; if restarted it reloads the enabled installation. Use **Monitor active layout** to load the currently applied plan and watch live inputs/output, or **Stop automation** to release the controllers. To edit the draft while the existing automation continues, reopen the editor without monitoring and apply the revised plan when ready.
+4. Configure the strips/controllers in **Hardware** and use **Apply settings**, leaving controllers virtual if testing HA alone. In **Home Assistant**, click **Apply layout & start**. The layout, active settings and enabled status are saved by the server, and the renderer switches to unattended HA-driven operation. Closing or refreshing the browser will not stop automation. The service must stay running; if restarted it reloads the enabled installation. **Live view** automatically shows the active plan. Use **Edit layout** to revise the draft while automation continues, then apply when ready. Use **Stop automation** to release the outputs.
 
 ### Entities discovered in Home Assistant
 
@@ -118,9 +118,9 @@ Use the mode selector to resume automatic motion after a manual light or off com
 
 The local configuration file defaults to `.data/config.json` under the project, or set `LUMINPATH_DATA_DIR` to choose another persistent directory. HA access tokens and MQTT passwords are stored there with restricted file permissions and are never included in the editor's layout exports or status API. Keep the service reachable to HA/WLED on the local network. The development editor binds to loopback by default. The Home Assistant app supports automatic startup and sidebar ingress. Standalone operation remains available for development.
 
-The application uses shared JavaScript ES modules. Offline simulation remains browser-local, while hardware commissioning and unattended automation render server-side.
+The service renders the lighting. The browser displays the latest successful send per controller, with dim colors brightened for visibility. Pixel counts and mean output use the transmitted bytes.
 
-The grid has a 5 cm resolution and supports up to 20,000 simulated pixels. Accurate measurements and commissioning are required before modeling the real apartment. The provided hallway is illustrative.
+The grid has a 5 cm resolution and supports up to 20,000 mapped pixels. Accurate measurements and commissioning are required before modeling the real apartment. The provided hallway is illustrative.
 
 Run the deterministic core, UDP loopback, mock HA WebSocket and local MQTT broker integration tests with:
 

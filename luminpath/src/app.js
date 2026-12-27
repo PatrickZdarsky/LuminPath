@@ -8,8 +8,6 @@ import {
   stripPixelCount,
   stripLength,
 } from './geometry.js';
-import { Activity, renderFrame, controllerFrames } from './engine.js';
-import { VirtualOutput } from './outputs.js';
 import { HardwareClient, api } from './hardware.js';
 import { HAUI } from './ha-ui.js';
 import {
@@ -86,7 +84,7 @@ try {
 }
 let compiled = compileLayout(layout),
   valid = true;
-let mode = 'simulate',
+let mode = 'live',
   tool = 'select',
   selection = null,
   selectedEdge = null,
@@ -101,30 +99,27 @@ let showMap = false,
   mapSource = layout.sensors[0]?.id;
 let view = { x: 0, y: 0, w: 10, h: 10 },
   fittedWidth = 10;
-let time = 0,
-  playing = true,
-  lastTick = null,
-  lastRender = 0,
-  lastFpsUpdate = 0,
-  frames = 0;
-let timeline = [],
-  pending = [],
+let editingPlan = null,
   eventLog = [],
   selectedProfile =
     settings.brightness === defaultSettings.brightness && settings.color === defaultSettings.color
       ? 'day'
       : 'custom';
-const activity = new Activity(),
-  outputs = new Map();
-const pixelPaths = Array.from({ length: 16 }, () =>
-  svgNode('path', {
-    fill: 'none',
-    'stroke-width': '.027',
-    'stroke-linecap': 'round',
-    class: 'pixel-glow',
-  }),
-);
-$('pixel-layer').append(...pixelPaths);
+const pixelLayer = $('pixel-layer');
+const pixelPaths = [];
+function pixelPath(index) {
+  if (!pixelPaths[index]) {
+    const path = svgNode('path', {
+      fill: 'none',
+      'stroke-width': '.045',
+      'stroke-linecap': 'round',
+      class: 'pixel-glow',
+    });
+    pixelPaths.push(path);
+    pixelLayer.append(path);
+  }
+  return pixelPaths[index];
+}
 
 function message(text, isError = true) {
   const el = $('canvas-message');
@@ -143,8 +138,11 @@ function showNote() {
     sensor: 'Click inside the floor to place a motion sensor',
   };
   $('canvas-note').hidden = mode === 'edit' && tool === 'select';
+  const liveNote = hardware.active
+    ? 'Live controller output'
+    : 'Start automation in Home Assistant';
   $('canvas-note').innerHTML =
-    `<span class="status-dot"></span> ${mode === 'simulate' ? 'Click a sensor to simulate motion' : notes[tool]}`;
+    `<span class="status-dot"></span> ${mode === 'live' ? liveNote : notes[tool]}`;
 }
 function setView() {
   svg.setAttribute('viewBox', `${view.x} ${view.y} ${view.w} ${view.h}`);
@@ -246,9 +244,8 @@ function objectRow(type, id, name, subtitle, icon) {
     button.append(dot);
   }
   button.addEventListener('click', () => {
-    if (mode === 'simulate' && type === 'sensor') {
+    if (mode === 'live' && type === 'sensor') {
       mapSource = id;
-      trigger(id);
       if (showMap) drawHeat();
     } else {
       if (mode !== 'edit' && !setMode('edit')) return;
@@ -411,7 +408,7 @@ function drawObjects() {
         'data-id': sensor.id,
         tabindex: '0',
         role: 'button',
-        'aria-label': `Trigger ${sensor.name}`,
+        'aria-label': `Select ${sensor.name}`,
       }),
     );
     sensors.append(g);
@@ -634,15 +631,8 @@ function compileCurrent(reset = true) {
     compiled = compileLayout(layout);
     valid = true;
     if (!compiled.fields.has(mapSource)) mapSource = layout.sensors[0]?.id;
-    const controllers = new Set(layout.strips.map((strip) => strip.controller));
-    for (const [id, output] of outputs) {
-      if (!controllers.has(id)) {
-        output.close();
-        outputs.delete(id);
-      }
-    }
     message('');
-    if (reset) resetSimulation();
+    if (reset && !hardware.active) clearLive();
   } catch (error) {
     valid = false;
     message(error.message);
@@ -658,37 +648,30 @@ function clearPixels() {
   pixelPaths.forEach((p) => p.setAttribute('d', ''));
 }
 function setMode(next) {
-  if (hardware.active && next === 'edit') {
-    message('Stop live output before editing the floor plan.');
-    return false;
-  }
-  if (next === 'simulate' && !compileCurrent(false)) {
-    message('Resolve the layout error before simulating.');
-    return false;
-  }
+  if (next === mode) return true;
+  if (next === 'edit' && hardware.active) hardware.endLocal();
+  if (next === 'live' && !compileCurrent(false)) return false;
   mode = next;
-  $('simulate-tab').classList.toggle('active', mode === 'simulate');
+  $('live-tab').classList.toggle('active', mode === 'live');
   $('edit-tab').classList.toggle('active', mode === 'edit');
   $('edit-tools').hidden = mode !== 'edit';
-  $('simulation-settings').hidden = mode === 'edit';
+  $('effect-settings').hidden = mode === 'edit';
   $('edit-inspector').hidden = mode !== 'edit';
   if (mode === 'edit') {
-    playing = false;
-    resetSimulation(false);
+    clearLive();
     setTool('select');
     if (!selectedPoints()) selection = { type: 'boundary', id: 'floor' };
   } else {
     selection = null;
     selectedEdge = null;
     selectedVertex = null;
-    playing = true;
     setTool('select');
   }
   drawObjects();
   renderLists();
   renderInspector();
-  updatePlay();
   showNote();
+  if (mode === 'live') void haUI.refresh();
   return true;
 }
 function setTool(next) {
@@ -830,7 +813,7 @@ function coordinates(points, change) {
   );
 }
 function renderInspector() {
-  $('inspector-eyebrow').textContent = mode === 'edit' ? 'LAYOUT EDITOR' : 'SIMULATION';
+  $('inspector-eyebrow').textContent = mode === 'edit' ? 'LAYOUT EDITOR' : 'LIVE OUTPUT';
   $('inspector-title').textContent = mode === 'edit' ? 'Inspector' : 'Effect settings';
   const panel = $('edit-inspector');
   panel.replaceChildren();
@@ -1086,23 +1069,11 @@ function renderInspector() {
   }
   panel.append(buttons);
 }
-function updatePlay() {
-  $('play').textContent = playing ? 'Ⅱ' : '▶';
-  $('play').setAttribute('aria-label', playing ? 'Pause simulation' : 'Resume simulation');
-  $('play').disabled = mode === 'edit' || hardware.persistent;
-}
-function resetSimulation(resume = playing) {
-  activity.clear();
-  pending = [];
-  timeline = [];
+function clearLive() {
   eventLog = [];
-  time = 0;
-  lastTick = null;
-  playing = resume;
-  updatePlay();
+  $('fps').textContent = '—';
   updateEvents();
   clearPixels();
-  $('time').textContent = formatTime(time);
   $('active-count').textContent = '0';
   $('lit-count').textContent = '0';
   $('average').textContent = '0%';
@@ -1116,7 +1087,7 @@ function updateEvents() {
   $('event-count').textContent = `${eventLog.length} event${eventLog.length !== 1 ? 's' : ''}`;
   if (!eventLog.length) {
     const p = document.createElement('p');
-    p.textContent = 'No motion events yet. Trigger a sensor to start.';
+    p.textContent = 'No motion events yet.';
     panel.append(p);
     return;
   }
@@ -1135,39 +1106,6 @@ function updateEvents() {
     panel.append(row);
   }
 }
-function trigger(id, at = time) {
-  if (hardware.active) {
-    hardware.command('trigger', { id });
-    return;
-  }
-  const sensor = layout.sensors.find((s) => s.id === id);
-  if (!sensor || !valid || mode !== 'simulate') return;
-  const retrigger = activity.active(at, settings).some((source) => source.id === id);
-  activity.trigger(id, at, settings);
-  eventLog.push({ time: at, name: sensor.name, retrigger });
-  if (eventLog.length > 200) eventLog.shift();
-  timeline.push({ at, id });
-  timeline.sort((a, b) => a.at - b.at);
-  if (timeline.length > 1000) timeline.shift();
-  updateEvents();
-}
-function walk() {
-  if (hardware.active) {
-    hardware.command('walk');
-    return;
-  }
-  if (mode === 'edit') setMode('simulate');
-  if (mode !== 'simulate' || !valid) return;
-  resetSimulation(true);
-  const sensors = layout.sensors;
-  if (!sensors.length) {
-    message('Add at least one sensor to simulate motion.');
-    return;
-  }
-  pending = sensors.map((s, i) => ({ id: s.id, at: i * settings.walkInterval }));
-  for (const event of pending.filter((e) => e.at === 0)) trigger(event.id, event.at);
-  pending = pending.filter((e) => e.at > 0);
-}
 function syncSettings(propagate = true) {
   for (const id of [
     'speed',
@@ -1177,7 +1115,6 @@ function syncSettings(propagate = true) {
     'brightness',
     'minimum',
     'maxSpacing',
-    'walkInterval',
     'color',
     'effect',
   ])
@@ -1199,47 +1136,45 @@ function syncSettings(propagate = true) {
     .forEach((button) =>
       button.classList.toggle('selected', button.dataset.profile === selectedProfile),
     );
+  const sparse = settings.brightness > 0 && settings.brightness < settings.minimum;
+  $('sparse-info').querySelector('strong').textContent =
+    settings.brightness === 0 ? 'Output off' : sparse ? 'Sparse output' : 'Continuous output';
+  $('sparse-info').querySelector('small').textContent = sparse
+    ? 'Only selected LEDs light up below the minimum brightness.'
+    : 'The live view brightens dim pixels for visibility.';
   if (hardware.active && propagate !== false) hardware.settingsChanged();
 }
-function paintFrame() {
-  if (!valid || mode !== 'simulate') return;
-  const live = hardware.active ? hardware.snapshot : null;
-  const visualSettings = live?.settings || settings;
-  const sources = live?.sources || activity.active(time, visualSettings);
-  const result = renderFrame(
-    compiled,
-    sources,
-    live?.time ?? time,
-    visualSettings,
-    live?.mode || 'auto',
-  );
-  const buckets = Array.from({ length: pixelPaths.length }, () => []);
-  const rgb = visualSettings.color
-    .slice(1)
-    .match(/.{2}/g)
-    .map((v) => parseInt(v, 16));
-  // Preview brightness uses a display mapping so low intensity pixels remain inspectable.
-  for (let i = 0; i < result.frame.length; i++) {
-    const value = result.frame[i];
-    if (value <= 0.00001) continue;
-    const bin = Math.min(15, Math.floor(Math.pow(value, 0.35) * 16));
-    const [x, y] = compiled.pixels[i].position;
-    buckets[bin].push(`M${x.toFixed(3)} ${y.toFixed(3)}h.001`);
-  }
-  const glowColor = `rgb(${rgb.join(',')})`;
-  pixelPaths.forEach((path, i) => {
-    path.setAttribute('d', buckets[i].join(''));
-    const level = (i + 1) / 16;
-    path.setAttribute('stroke', glowColor);
-    const sparse = visualSettings.brightness < visualSettings.minimum;
-    path.setAttribute('stroke-opacity', Math.max(sparse ? 0.65 : 0.22, level));
-    path.setAttribute('stroke-width', sparse ? '.055' : '.036');
-  });
-  if (!live)
-    for (const [id, buffer] of controllerFrames(compiled, result.frame, visualSettings.color)) {
-      if (!outputs.has(id)) outputs.set(id, new VirtualOutput());
-      outputs.get(id).sendFrame(buffer);
+function paintFrame(live) {
+  const sources = live.sources;
+  const bytes = atob(live.rgb);
+  const buckets = new Map();
+  let lit = 0,
+    total = 0;
+  for (let i = 0; i < compiled.pixels.length; i++) {
+    const r = bytes.charCodeAt(i * 3),
+      g = bytes.charCodeAt(i * 3 + 1),
+      b = bytes.charCodeAt(i * 3 + 2);
+    const value = Math.max(r, g, b);
+    if (!value) continue;
+    lit++;
+    total += value;
+    const key = (r << 16) | (g << 8) | b;
+    if (!buckets.has(key)) {
+      // Lift dim colors for visibility while preserving the transmitted hue.
+      const gain = Math.pow(255 / value, 0.65);
+      buckets.set(key, { color: `rgb(${r * gain},${g * gain},${b * gain})`, points: [] });
     }
+    const [x, y] = compiled.pixels[i].position;
+    buckets.get(key).points.push(`M${x.toFixed(3)} ${y.toFixed(3)}h.001`);
+  }
+  let index = 0;
+  for (const { color, points } of buckets.values()) {
+    const path = pixelPath(index++);
+    path.setAttribute('d', points.join(''));
+    path.setAttribute('stroke', color);
+  }
+  for (; index < pixelPaths.length; index++) pixelPaths[index].setAttribute('d', '');
+  $('fps').textContent = `${live.fps} FPS`;
   const activeIds = new Set(sources.map((s) => s.id));
   document
     .querySelectorAll('[data-sensor-marker]')
@@ -1249,49 +1184,8 @@ function paintFrame() {
     .forEach((el) => el.classList.toggle('active', activeIds.has(el.dataset.activity)));
   $('active-count').textContent = sources.length;
   $('lit-count').textContent =
-    `${result.lit.toLocaleString()} / ${compiled.pixels.length.toLocaleString()}`;
-  $('average').textContent = `${(result.average * 100).toFixed(2)}%`;
-  const sparse =
-    visualSettings.brightness > 0 && visualSettings.brightness < visualSettings.minimum;
-  const title = $('sparse-info').querySelector('strong'),
-    body = $('sparse-info').querySelector('small');
-  title.textContent =
-    visualSettings.brightness === 0
-      ? 'Output off'
-      : sparse
-        ? `Sparse output · every ${result.sparse}${result.sparse === 1 ? 'st' : result.sparse === 2 ? 'nd' : result.sparse === 3 ? 'rd' : 'th'} LED`
-        : 'Continuous output';
-  body.textContent = sparse
-    ? `Stable spacing at ${visualSettings.minimum}% per selected LED. Preview brightness is enhanced for visibility.`
-    : 'All illuminated pixels use the selected brightness.';
-}
-function tick(now) {
-  if (lastTick === null) lastTick = now;
-  const dt = Math.min(0.1, (now - lastTick) / 1000);
-  lastTick = now;
-  if (playing && mode === 'simulate' && !hardware.active) {
-    time += dt * Number($('playback').value);
-    const due = pending.filter((event) => event.at <= time);
-    pending = pending.filter((event) => event.at > time);
-    for (const event of due) trigger(event.id, event.at);
-  }
-  if (now - lastRender >= 1000 / 30) {
-    lastRender = now - ((now - lastRender) % (1000 / 30));
-    if (mode === 'simulate') {
-      paintFrame();
-      $('time').textContent = formatTime(time);
-      frames++;
-    }
-    if (now - lastFpsUpdate >= 1000) {
-      $('fps').textContent =
-        mode === 'edit'
-          ? '—'
-          : `${Math.round((frames * 1000) / Math.max(1, now - lastFpsUpdate))} FPS`;
-      lastFpsUpdate = now;
-      frames = 0;
-    }
-  }
-  requestAnimationFrame(tick);
+    `${lit.toLocaleString()} / ${compiled.pixels.length.toLocaleString()}`;
+  $('average').textContent = `${((total * 100) / (255 * compiled.pixels.length || 1)).toFixed(2)}%`;
 }
 function objectId(type, value) {
   return type === 'obstacle' ? Number(value) : value;
@@ -1316,11 +1210,10 @@ svg.addEventListener('pointerdown', (event) => {
     svg.setPointerCapture(event.pointerId);
     return;
   }
-  if (mode === 'simulate') {
+  if (mode === 'live') {
     const object = getObject(target);
     if (object?.type === 'sensor') {
       mapSource = object.id;
-      trigger(object.id);
       if (showMap) drawHeat();
     }
     return;
@@ -1492,9 +1385,10 @@ svg.addEventListener('keydown', (event) => {
     return;
   }
   const object = getObject(event.target);
-  if (mode === 'simulate' && object?.type === 'sensor' && ['Enter', ' '].includes(event.key)) {
+  if (mode === 'live' && object?.type === 'sensor' && ['Enter', ' '].includes(event.key)) {
     event.preventDefault();
-    trigger(object.id);
+    mapSource = object.id;
+    if (showMap) drawHeat();
   }
 });
 document.addEventListener('keydown', (event) => {
@@ -1513,7 +1407,7 @@ document.addEventListener('keydown', (event) => {
     finishDraw();
   }
 });
-$('simulate-tab').onclick = () => setMode('simulate');
+$('live-tab').onclick = () => setMode('live');
 $('edit-tab').onclick = () => setMode('edit');
 for (const button of document.querySelectorAll('[data-tool]'))
   button.onclick = () => {
@@ -1533,57 +1427,7 @@ $('map-toggle').onclick = () => {
   $('map-toggle').classList.toggle('selected', showMap);
   drawHeat();
 };
-$('play').onclick = () => {
-  if (hardware.active) {
-    hardware.command('play', { playing: !playing });
-    return;
-  }
-  playing = !playing;
-  lastTick = null;
-  updatePlay();
-};
-$('restart').onclick = () => (hardware.active ? hardware.command('reset') : resetSimulation());
-$('playback').onchange = () => {
-  if (hardware.active) hardware.command('playback', { playback: Number($('playback').value) });
-};
-$('walk').onclick = walk;
-$('all').onclick = () => {
-  if (hardware.active) {
-    hardware.command('all');
-    return;
-  }
-  if (mode !== 'simulate') setMode('simulate');
-  if (mode === 'simulate') for (const s of layout.sensors) trigger(s.id);
-};
-$('clear-events').onclick = () => {
-  if (hardware.active) {
-    hardware.command('clear-events');
-    return;
-  }
-  eventLog = [];
-  timeline = [];
-  updateEvents();
-};
-$('replay').onclick = () => {
-  if (hardware.active) {
-    hardware.command('replay');
-    return;
-  }
-  if (mode !== 'simulate' || !timeline.length) return;
-  const sequence = timeline.map((event) => ({ ...event, at: event.at - timeline[0].at }));
-  resetSimulation(true);
-  pending = sequence;
-};
-for (const id of [
-  'speed',
-  'rise',
-  'hold',
-  'fade',
-  'brightness',
-  'minimum',
-  'maxSpacing',
-  'walkInterval',
-]) {
+for (const id of ['speed', 'rise', 'hold', 'fade', 'brightness', 'minimum', 'maxSpacing']) {
   $(id).addEventListener($(id).type === 'range' ? 'input' : 'change', () => {
     const input = $(id),
       value = input.valueAsNumber;
@@ -1688,10 +1532,8 @@ $('reset-layout').onclick = () => {
 };
 let liveEventVersion = -1;
 function updateLiveSnapshot(snapshot) {
-  time = snapshot.time;
-  playing = snapshot.playing;
+  paintFrame(snapshot);
   if (
-    hardware.persistent &&
     Date.now() > hardware.settingsPendingUntil &&
     JSON.stringify(settings) !== JSON.stringify(snapshot.settings)
   ) {
@@ -1699,65 +1541,58 @@ function updateLiveSnapshot(snapshot) {
     selectedProfile = 'custom';
     syncSettings(false);
   }
-  if (Number($('playback').value) !== snapshot.playback)
-    $('playback').value = String(snapshot.playback);
   if (liveEventVersion !== snapshot.eventVersion) {
     liveEventVersion = snapshot.eventVersion;
     eventLog = snapshot.events;
     updateEvents();
   }
-  updatePlay();
-}
-function lockLayout(active) {
-  for (const id of ['edit-tab', 'import', 'reset-layout']) $(id).disabled = active;
-  for (const id of ['playback', 'walk', 'replay']) $(id).disabled = active && hardware.persistent;
-  document
-    .querySelectorAll('.left-panel [data-tool]')
-    .forEach((button) => (button.disabled = active));
 }
 const hardware = new HardwareClient({
   getLayout: () => layout,
   getSettings: () => settings,
-  prepareStart: () => (mode === 'edit' ? setMode('simulate') : compileCurrent(false)),
-  onStart: (snapshot) => {
-    resetSimulation(true);
-    liveEventVersion = -1;
-    lockLayout(true);
-    updateLiveSnapshot(snapshot);
-    message(
-      snapshot.unattended
-        ? 'Monitoring HA automation. The service continues when this editor closes.'
-        : 'Live output active. Use Stop output to end streaming.',
-      false,
-    );
-  },
   onSnapshot: updateLiveSnapshot,
   onStop: () => {
-    lockLayout(false);
     liveEventVersion = -1;
-    resetSimulation(true);
+    if (editingPlan) {
+      ({ layout, settings } = editingPlan);
+      editingPlan = null;
+      compileCurrent();
+      fit();
+      syncSettings(false);
+    }
+    showNote();
   },
   notify: message,
 });
+function showActive(result) {
+  if (!editingPlan) editingPlan = { layout, settings };
+  liveEventVersion = -1;
+  layout = clone(result.layout);
+  settings = validatedSettings(result.settings);
+  selectedProfile = 'custom';
+  if (mode === 'edit') setMode('live');
+  else compileCurrent();
+  fit();
+  syncSettings(false);
+  hardware.attachAutomation(result);
+  showNote();
+}
 const haUI = new HAUI({
   getLayout: () => layout,
   getSettings: () => settings,
-  prepareStart: () => (!hardware.active || hardware.persistent) && compileCurrent(false),
+  prepareStart: () => compileCurrent(false),
   onMonitor: (result) => {
-    layout = clone(result.layout);
-    settings = validatedSettings(result.settings);
-    selectedProfile = 'custom';
-    selection = null;
-    selectedEdge = null;
-    selectedVertex = null;
-    if (mode === 'edit') setMode('simulate');
-    else compileCurrent(false);
-    fit();
-    syncSettings(false);
-    hardware.attachAutomation(result);
+    editingPlan = { layout: clone(result.layout), settings: validatedSettings(result.settings) };
+    showActive(result);
+  },
+  onStatus: async (running) => {
+    if (!running && hardware.active) hardware.endLocal();
+    if (!running || mode !== 'live' || hardware.active) return;
+    const result = await api('/api/ha/monitor', {});
+    if (mode === 'live' && !hardware.active && !haUI.busy) showActive(result);
   },
   onStop: () => {
-    if (hardware.persistent) hardware.endLocal('HA automation stopped.');
+    if (hardware.active) hardware.endLocal();
   },
   notify: message,
 });
@@ -1767,5 +1602,4 @@ drawObjects();
 renderInspector();
 syncSettings();
 fit();
-updatePlay();
-requestAnimationFrame(tick);
+showNote();

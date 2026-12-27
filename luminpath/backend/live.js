@@ -96,7 +96,14 @@ export class LiveRuntime {
     return this.session;
   }
   snapshot(session) {
+    // Pack the last successful send from each controller in floor-plan order.
+    const rgb = Buffer.alloc(session.compiled.pixels.length * 3);
+    session.compiled.pixels.forEach(({ controller, address }, index) => {
+      const frame = session.outputs.get(controller).slot.lastFrame;
+      if (frame) rgb.set(frame.subarray(address * 3, address * 3 + 3), index * 3);
+    });
     return {
+      rgb: rgb.toString('base64'),
       active: true,
       unattended: session.unattended,
       mode: session.mode,

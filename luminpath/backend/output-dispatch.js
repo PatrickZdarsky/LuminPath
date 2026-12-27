@@ -33,6 +33,7 @@ export class OutputSlot {
       try {
         const packets = await this.adapter.sendFrame(frame);
         if (this.closed) break;
+        this.lastFrame = frame;
         this.stats.frames++;
         this.stats.packets += packets || 0;
         this.stats.lastSent = Date.now();

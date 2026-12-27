@@ -159,7 +159,7 @@ export function validateLayout(layout) {
       throw new Error('Strip addresses exceed the 20,000 pixel limit.');
     ids.add(strip.id);
     total += count;
-    if (total > 20000) throw new Error('The simulator supports up to 20,000 pixels.');
+    if (total > 20000) throw new Error('LuminPath supports up to 20,000 pixels.');
     const ranges = addresses.get(strip.controller) || [];
     if (ranges.some(([a, b]) => strip.firstIndex < b && strip.firstIndex + count > a))
       throw new Error(`Overlapping pixel addresses on ${strip.controller}.`);
@@ -241,7 +241,7 @@ function gridFor(layout, step) {
   const width = Math.ceil((Math.max(...xs) - left) / step) + 1;
   const height = Math.ceil((Math.max(...ys) - top) / step) + 1;
   if (width * height > 400000)
-    throw new Error('Floor plan is too large for the 5 cm simulation grid.');
+    throw new Error('Floor plan is too large for the 5 cm distance grid.');
   const cells = new Uint8Array(width * height);
   const point = (i) => [
     left + ((i % width) + 0.5) * step,

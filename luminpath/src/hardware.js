@@ -41,18 +41,15 @@ function input(type, value, options = {}) {
 }
 
 export class HardwareClient {
-  constructor({ getLayout, getSettings, prepareStart, onStart, onSnapshot, onStop, notify }) {
+  constructor({ getLayout, getSettings, onSnapshot, onStop, notify }) {
     Object.assign(this, {
       getLayout,
       getSettings,
-      prepareStart,
-      onStart,
       onSnapshot,
       onStop,
       notify,
     });
     this.token = null;
-    this.persistent = false;
     this.settingsPendingUntil = 0;
     this.snapshot = null;
     this.cards = [];
@@ -66,16 +63,6 @@ export class HardwareClient {
       $('hardware-dialog').close();
     };
     $('hardware-apply').onclick = () => this.apply();
-    $('hardware-start').onclick = () => void this.start();
-    $('hardware-stop').onclick = () => void this.stop();
-    $('stop-output').onclick = () => void this.stop();
-    window.addEventListener('pagehide', () => {
-      if (this.token && !this.persistent)
-        navigator.sendBeacon(
-          apiUrl('/api/live/stop'),
-          new Blob([JSON.stringify({ token: this.token })], { type: 'application/json' }),
-        );
-    });
   }
   get active() {
     return Boolean(this.token);
@@ -120,7 +107,7 @@ export class HardwareClient {
       const select = element('select');
       select.setAttribute('aria-label', `${config.id} output protocol`);
       for (const [type, label] of [
-        ['virtual', 'Virtual preview'],
+        ['virtual', 'Virtual output'],
         ['ddp', 'WLED / DDP'],
         ['esphome', 'ESPHome / DNRGB'],
       ]) {
@@ -263,24 +250,12 @@ export class HardwareClient {
     $('hardware-message').classList.add('error');
   }
   updateControls() {
-    $('hardware-start').disabled = this.active || this.busy;
     $('hardware-apply').disabled = this.active || this.busy;
-    $('hardware-stop').disabled = !this.active || this.busy;
-    $('stop-output').hidden = !this.active;
-    $('hardware').textContent = this.active
-      ? this.persistent
-        ? 'Hardware · HA'
-        : 'Hardware · live'
-      : 'Hardware';
     $('hardware').classList.toggle('live-indicator', this.active);
-    $('hardware-output-title').textContent = this.active
-      ? this.persistent
-        ? 'HA automation'
-        : 'Live output'
-      : 'Virtual output';
+    $('hardware-output-title').textContent = this.active ? 'HA automation' : 'Layout configuration';
     $('hardware-output-subtitle').textContent = this.active
-      ? 'UDP streaming enabled'
-      : 'Hardware disconnected';
+      ? 'Waiting for output'
+      : 'Configure outputs in Hardware';
   }
   updateStatus() {
     const status = $('hardware-status');
@@ -354,50 +329,15 @@ export class HardwareClient {
       this.updateControls();
     }
   }
-  async start() {
-    if (this.active || this.busy) return;
-    this.busy = true;
-    this.updateControls();
-    $('hardware-message').textContent = 'Starting output…';
-    $('hardware-message').classList.remove('error');
-    try {
-      const { controllers, fps } = this.configure();
-      if (!this.prepareStart())
-        throw new Error('Resolve the layout errors before starting hardware.');
-      const result = await api('/api/live/start', {
-        layout: this.getLayout(),
-        settings: this.getSettings(),
-        controllers,
-        fps,
-      });
-      this.persistent = false;
-      this.pollGeneration++;
-      this.token = result.token;
-      this.snapshot = result;
-      this.chain = Promise.resolve();
-      this.onStart(result);
-      this.render();
-      $('hardware-message').textContent =
-        'Live output started. Trigger sensors in the simulator to send the effect.';
-      $('hardware-dialog').close();
-      this.poll();
-    } catch (error) {
-      this.showError(error);
-    } finally {
-      this.busy = false;
-      this.updateControls();
-    }
-  }
   attachAutomation(result) {
     clearTimeout(this.pollTimer);
     clearTimeout(this.settingsTimer);
-    this.persistent = true;
     this.pollGeneration++;
     this.token = result.token;
     this.snapshot = result;
     this.chain = Promise.resolve();
     this.settingsPendingUntil = 0;
-    this.onStart(result);
+    this.onSnapshot(result);
     this.render();
     this.poll();
   }
@@ -420,17 +360,14 @@ export class HardwareClient {
       if ($('hardware-dialog').open) this.updateStatus();
     } catch (error) {
       if (this.token === token && generation === this.pollGeneration) {
-        if (!this.persistent) void api('/api/live/stop', { token }).catch(() => {});
-        this.endLocal(
-          `Hardware connection lost: ${error.message}.${this.persistent ? ' Automation continues independently on the service.' : ' Output will expire automatically.'}`,
-        );
+        this.endLocal(error.message);
       }
       return;
     }
     if (this.token === token && generation === this.pollGeneration)
       this.pollTimer = setTimeout(() => void this.poll(), 60);
   }
-  command(action, data = {}) {
+  sendSettings() {
     if (!this.token) return;
     const token = this.token,
       settings = { ...this.getSettings() };
@@ -439,9 +376,8 @@ export class HardwareClient {
       try {
         await api('/api/live/command', {
           token,
-          action,
-          ...(!this.persistent || action === 'settings' ? { settings } : {}),
-          ...data,
+          action: 'settings',
+          settings,
         });
       } catch (error) {
         if (this.token === token) this.notify(error.message);
@@ -452,38 +388,16 @@ export class HardwareClient {
     if (!this.active) return;
     this.settingsPendingUntil = Date.now() + 500;
     clearTimeout(this.settingsTimer);
-    this.settingsTimer = setTimeout(() => this.command('settings'), 100);
-  }
-  async stop() {
-    if (!this.token || this.busy) return;
-    const token = this.token;
-    this.busy = true;
-    this.updateControls();
-    clearTimeout(this.pollTimer);
-    clearTimeout(this.settingsTimer);
-    try {
-      await api('/api/live/stop', { token });
-      this.endLocal(
-        'Output released. ESPHome blanks after one second and WLED resumes after its configured timeout.',
-      );
-    } catch (error) {
-      this.endLocal(
-        `Output connection lost: ${error.message}.${this.persistent ? ' Automation may still be running; reconnect to stop it.' : ' Streaming will expire automatically.'}`,
-      );
-    } finally {
-      this.busy = false;
-      this.updateControls();
-    }
+    this.settingsTimer = setTimeout(() => this.sendSettings(), 100);
   }
   endLocal(message) {
     this.token = null;
     this.pollGeneration++;
-    this.persistent = false;
     this.snapshot = null;
     clearTimeout(this.pollTimer);
     clearTimeout(this.settingsTimer);
     this.onStop();
     this.render();
-    this.notify(message, false);
+    if (message) this.notify(message, false);
   }
 }

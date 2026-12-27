@@ -9,8 +9,16 @@ const element = (tag, text, className) => {
 };
 
 export class HAUI {
-  constructor({ getLayout, getSettings, prepareStart, onMonitor, onStop, notify }) {
-    Object.assign(this, { getLayout, getSettings, prepareStart, onMonitor, onStop, notify });
+  constructor({ getLayout, getSettings, prepareStart, onMonitor, onStatus, onStop, notify }) {
+    Object.assign(this, {
+      getLayout,
+      getSettings,
+      prepareStart,
+      onMonitor,
+      onStatus,
+      onStop,
+      notify,
+    });
     this.status = null;
     this.busy = false;
     this.entityCache = null;
@@ -44,7 +52,7 @@ export class HAUI {
       void this.perform('/api/ha/mqtt', { disconnect: true }, 'MQTT controls disconnected.');
     $('ha-start').onclick = () => void this.start();
     $('ha-stop').onclick = () => void this.stop();
-    $('ha-monitor').onclick = () => void this.monitor();
+
     $('ha-mode').onchange = () =>
       void this.perform('/api/ha/control', { key: 'mode', value: $('ha-mode').value });
     $('ha-profile').onchange = () =>
@@ -58,6 +66,7 @@ export class HAUI {
     this.pendingStatus = (async () => {
       try {
         this.status = await api('/api/ha/status', {});
+        await this.onStatus(this.status.automation.running);
         this.update();
       } catch (error) {
         if ($('ha-dialog').open) this.show(error.message, true);
@@ -109,7 +118,7 @@ export class HAUI {
     if (automation.error) $('ha-automation-status').textContent += ` · ${automation.error}`;
     $('ha-mode').value = automation.mode;
     $('ha-profile').value = automation.profile;
-    for (const id of ['ha-stop', 'ha-monitor', 'ha-mode', 'ha-profile'])
+    for (const id of ['ha-stop', 'ha-mode', 'ha-profile'])
       $(id).disabled = this.busy || !automation.running;
     $('ha-start').disabled = this.busy || !ha.configured;
     $('ha-start').textContent = automation.running
@@ -124,7 +133,7 @@ export class HAUI {
         'The Supervisor supplies the Home Assistant connection automatically. Select entities directly in the sensor inspector.';
     if (mqtt.supervisorAvailable)
       $('mqtt-connection-note').textContent =
-        'The Supervisor automatically supplies its MQTT broker when available. Choose an external broker here if needed. Home Assistant must use the same broker for discovery.';
+        'The Supervisor automatically supplies its MQTT broker when available. Choose an external broker here if needed. Find the LuminPath device in Home Assistant under Settings → Devices & services → MQTT. Controls become available when automation starts.';
     if (mqtt.managed && !$('mqtt-url').value) {
       $('mqtt-url').value = mqtt.url;
       $('mqtt-user').value = mqtt.username;
@@ -150,7 +159,7 @@ export class HAUI {
   async start() {
     if (this.busy) return;
     if (!this.prepareStart()) {
-      this.show('Stop commissioning or fix the layout before starting HA automation.', true);
+      this.show('Resolve layout errors before starting automation.', true);
       return;
     }
     this.busy = true;
@@ -174,21 +183,6 @@ export class HAUI {
     } finally {
       this.busy = false;
       await this.refresh();
-    }
-  }
-  async monitor() {
-    if (this.busy) return;
-    this.busy = true;
-    this.update();
-    try {
-      const result = await api('/api/ha/monitor', {});
-      this.onMonitor(result);
-      $('ha-dialog').close();
-    } catch (error) {
-      this.show(error.message, true);
-    } finally {
-      this.busy = false;
-      this.update();
     }
   }
   async stop() {
