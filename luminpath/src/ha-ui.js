@@ -130,7 +130,7 @@ export class HAUI {
     $('mqtt-auto').hidden = !mqtt.supervisorAvailable;
     if (ha.managed)
       $('ha-connection-note').textContent =
-        'The Supervisor supplies the Home Assistant connection automatically. Select entities directly in the sensor inspector.';
+        'The Supervisor supplies the Home Assistant connection automatically. Select the original detector in each sensor inspector.';
     if (mqtt.supervisorAvailable)
       $('mqtt-connection-note').textContent =
         'The Supervisor automatically supplies its MQTT broker when available. Choose an external broker here if needed. Find the LuminPath device in Home Assistant under Settings → Devices & services → MQTT. Controls become available when automation starts.';
@@ -169,6 +169,7 @@ export class HAUI {
       const result = await api('/api/ha/start', {
         layout,
         settings: this.getSettings(),
+        keepControls: this.status?.automation.running,
         controllers: layout.controllers || [],
         fps: layout.outputFps || 30,
       });
@@ -211,12 +212,12 @@ export class HAUI {
     const list = element('select');
     list.setAttribute('aria-label', 'Home Assistant entity picker');
     const hint = element('small', 'Loading Home Assistant entities…', 'controller-note');
-    wrapper.append(element('label', 'Home Assistant entity picker'), search, list, hint);
+    wrapper.append(element('label', 'Source entity in Home Assistant'), search, list, hint);
     let entities = [];
     function populate() {
       const query = search.value.toLowerCase();
       list.replaceChildren();
-      const blank = element('option', 'Select an entity…');
+      const blank = element('option', 'No source selected');
       blank.value = '';
       list.append(blank);
       for (const e of entities.filter((e) =>
@@ -226,7 +227,12 @@ export class HAUI {
         option.value = e.id;
         list.append(option);
       }
-      if ([...list.options].some((o) => o.value === sensor.entity)) list.value = sensor.entity;
+      if (sensor.entity && ![...list.options].some((o) => o.value === sensor.entity)) {
+        const current = element('option', sensor.entity);
+        current.value = sensor.entity;
+        list.append(current);
+      }
+      list.value = sensor.entity || '';
     }
     const load = async () => {
       try {
@@ -254,7 +260,7 @@ export class HAUI {
     };
     search.oninput = populate;
     list.onchange = () => {
-      if (list.value) select(list.value);
+      select(list.value);
     };
     void load();
     return wrapper;

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.0
+
+- Added one MQTT motion entity per layout marker, with availability tracking and automatic cleanup when a marker is removed.
+- Added writable front fade, event duration, minimum LED level and maximum LED spacing controls.
+- Preserved HA lighting controls when applying a revised layout during automation.
+
 ## 0.3.0
 
 - Replaced browser simulation and motion injection with an automatic live view of the latest RGB frames sent by each controller.

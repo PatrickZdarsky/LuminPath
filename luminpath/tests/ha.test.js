@@ -164,6 +164,15 @@ test('MQTT discovery exposes light, mode, profile, precision brightness, effect 
         e.payload.schema === 'json',
     ),
   );
+  const controls = entries.filter((e) => e.payload.command_topic);
+  assert.equal(controls.length, 12);
+  for (const control of controls) {
+    assert.equal(
+      control.payload.command_topic,
+      control.payload.state_topic.replace('/state', '/set'),
+    );
+    assert.equal(control.payload.retain, false);
+  }
   const precise = entries.find((e) => e.topic.includes('/brightness/config'));
   assert.equal(precise.payload.step, 0.1);
   assert.equal(precise.payload.min, 0);
@@ -223,6 +232,20 @@ test('HA motion, rapid succession, MQTT controls and persisted unattended restar
         Buffer.from(sent.subarray(pixel.address * 3, pixel.address * 3 + 3)),
       );
     }
+    const entries = discoveryEntries(store.data.id, layout.sensors);
+    const [entrance, bend, door, unlinked] = layout.sensors.map((sensor) =>
+      entries.find((entry) => entry.payload.name === sensor.name),
+    );
+    assert.ok(entrance.topic.includes('/binary_sensor/'));
+    assert.ok(door.topic.includes('/event/'));
+    assert.equal(entrance.payload.command_topic, undefined);
+    const availability = (entry) => entry.payload.availability[1].topic;
+    await until(
+      () =>
+        messages.get(entrance.payload.state_topic) === 'ON' &&
+        messages.get(bend.payload.state_topic) === 'OFF' &&
+        messages.get(availability(unlinked)) === 'offline',
+    );
     const first = runtime.session.activity.sources.get('sensor-a').started;
     fake.change('binary_sensor.bend', 'on');
     fake.change('binary_sensor.entrance', 'on');
@@ -231,17 +254,39 @@ test('HA motion, rapid succession, MQTT controls and persisted unattended restar
     assert.equal(runtime.session.events.length, 2);
     fake.change('event.door', '2026-01-01T00:00:01Z');
     await until(() => runtime.session.activity.sources.has('sensor-c'));
+    await until(() => messages.get(door.payload.state_topic) === '{"event_type":"motion"}');
+    await until(() => messages.get(bend.payload.state_topic) === 'ON');
     fake.change('binary_sensor.entrance', 'off');
     await until(() => !runtime.session.activity.sources.get('sensor-a').occupied);
+    await until(() => messages.get(entrance.payload.state_topic) === 'OFF');
     await delay(150);
     assert.ok(
       runtime.session.activity
         .active(runtime.session.time, runtime.session.settings)
         .some((s) => s.id === 'sensor-b'),
     );
+    for (const [key, value] of Object.entries({
+      rise: 0.4,
+      minimum: 2,
+      maxSpacing: 0.5,
+      motionDuration: 1.2,
+      speed: 3,
+      hold: 2,
+      fade: 0.5,
+      effect: 'ripple',
+    })) {
+      await observer.publishAsync(`${base}/${key}/set`, String(value));
+      await until(
+        () =>
+          runtime.session.settings[key] === value &&
+          messages.get(`${base}/${key}/state`) === String(value),
+      );
+    }
     await observer.publishAsync(`${base}/profile/set`, 'night');
     await until(() => runtime.session.settings.brightness === 0.1);
     await until(() => messages.get(`${base}/brightness/state`) === '0.1');
+    assert.equal(messages.get(`${base}/profile/state`), 'night');
+    assert.equal(runtime.session.mode, 'auto');
     await observer.publishAsync(`${base}/brightness/set`, '0.2');
     await until(() => runtime.session.settings.brightness === 0.2);
     assert.equal(automation.installation.profile, 'custom');
@@ -254,6 +299,11 @@ test('HA motion, rapid succession, MQTT controls and persisted unattended restar
     await observer.publishAsync(`${base}/light/set`, JSON.stringify({ state: 'OFF' }));
     await until(() => runtime.session.mode === 'off');
     await until(() => runtime.session.lit === 0);
+    fake.change('binary_sensor.entrance', 'on');
+    await until(() => messages.get(entrance.payload.state_topic) === 'ON');
+    assert.equal(runtime.session.lit, 0);
+    fake.change('binary_sensor.entrance', 'unavailable');
+    await until(() => messages.get(availability(entrance)) === 'offline');
     await observer.publishAsync(`${base}/mode/set`, 'auto');
     await until(() => runtime.session.mode === 'auto');
     assert.ok(runtime.session.activity.sources.get('sensor-b')?.occupied);
@@ -272,6 +322,24 @@ test('HA motion, rapid succession, MQTT controls and persisted unattended restar
     assert.equal(runtime.session.mode, 'auto');
     assert.equal(runtime.session.settings.color, '#ff8040');
     assert.ok(runtime.session.activity.sources.get('sensor-b')?.occupied);
+    const revised = structuredClone(layout);
+    revised.sensors[0].name = 'Renamed detector';
+    revised.sensors.pop();
+    await observer.publishAsync(`${base}/profile/set`, 'night');
+    await until(() => automation.installation.profile === 'night');
+    automation.start({
+      layout: revised,
+      settings: defaultSettings,
+      controllers: [],
+      keepControls: true,
+    });
+    assert.equal(automation.installation.profile, 'night');
+    assert.equal(runtime.session.settings.brightness, 0.1);
+    await until(
+      () =>
+        messages.get(unlinked.topic) === '' &&
+        JSON.parse(messages.get(entrance.topic)).name === 'Renamed detector',
+    );
     automation.stop();
     assert.equal(store.data.installation.enabled, false);
     await until(() => messages.get(`${base}/availability`) === 'offline');

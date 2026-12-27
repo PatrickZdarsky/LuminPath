@@ -1020,7 +1020,7 @@ function renderInspector() {
         compileCurrent();
       }),
       field('Entity ID (manual override)', s.entity || '', (v) => {
-        s.entity = v;
+        s.entity = v.trim();
         s.triggerMode = v.startsWith('event.') ? 'event' : 'state';
       }),
       field('X position (m)', s.position[0], (v) => (s.position[0] = v), {
@@ -1032,7 +1032,7 @@ function renderInspector() {
         step: 0.1,
       }),
       info(
-        'This position is the origin of the wave. Drag the sensor on the floor plan to move it.',
+        'Choose the original detector here. After applying the layout, MQTT exposes this marker under LuminPath in HA. Drag the marker to move the wave origin.',
       ),
     );
     const triggerLabel = document.createElement('label');
@@ -1535,10 +1535,11 @@ function updateLiveSnapshot(snapshot) {
   paintFrame(snapshot);
   if (
     Date.now() > hardware.settingsPendingUntil &&
-    JSON.stringify(settings) !== JSON.stringify(snapshot.settings)
+    (selectedProfile !== snapshot.profile ||
+      JSON.stringify(settings) !== JSON.stringify(snapshot.settings))
   ) {
     settings = { ...snapshot.settings };
-    selectedProfile = 'custom';
+    selectedProfile = snapshot.profile;
     syncSettings(false);
   }
   if (liveEventVersion !== snapshot.eventVersion) {
@@ -1569,7 +1570,7 @@ function showActive(result) {
   liveEventVersion = -1;
   layout = clone(result.layout);
   settings = validatedSettings(result.settings);
-  selectedProfile = 'custom';
+  selectedProfile = result.profile;
   if (mode === 'edit') setMode('live');
   else compileCurrent();
   fit();

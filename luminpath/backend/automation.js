@@ -5,6 +5,7 @@ import { HAClient, websocketUrl } from './ha-client.js';
 import { MqttHA, mqttUrl, numberControls, profiles } from './mqtt-ha.js';
 
 const usable = (state) => state && !['unknown', 'unavailable'].includes(state.state);
+const noSensors = [];
 const modeValues = ['auto', 'manual', 'off'];
 function profileFor(settings) {
   return (
@@ -25,11 +26,15 @@ export class Automation {
     this.mqttLookupError = null;
     this.closed = false;
     this.ha = new HAClient({
-      onReady: () => this.reconcile(),
+      onReady: () => {
+        this.reconcile();
+        this.mqtt.publishState();
+      },
       onState: (id, state, previous) => this.entityChanged(id, state, previous),
       onDisconnect: () => this.releaseSensors(),
     });
     this.mqtt = new MqttHA(store.data.id, {
+      store,
       onCommand: (key, payload) => this.control(key, payload),
       getState: () => this.mqttState(),
     });
@@ -190,7 +195,13 @@ export class Automation {
   entities() {
     return { status: this.ha.status, entities: this.ha.entities() };
   }
+  sensorInput(sensor) {
+    const state = this.ha.states.get(sensor.entity);
+    if (!usable(state)) return null;
+    return state.state === (sensor.activeState || 'on');
+  }
   releaseSensors() {
+    this.mqtt.publishState();
     if (this.running)
       for (const sensor of this.runtime.session.sensors)
         this.runtime.setOccupancy(sensor.id, false);
@@ -199,25 +210,24 @@ export class Automation {
     if (!this.running || this.runtime.session.mode !== 'auto') return;
     for (const sensor of this.runtime.session.sensors) {
       if (sensor.triggerMode === 'event') continue;
-      const state = this.ha.states.get(sensor.entity);
-      this.runtime.setOccupancy(
-        sensor.id,
-        Boolean(usable(state) && state.state === (sensor.activeState || 'on')),
-      );
+      this.runtime.setOccupancy(sensor.id, this.sensorInput(sensor) === true);
     }
   }
   entityChanged(entity, state, previous) {
-    if (!this.running || this.runtime.session.mode !== 'auto') return;
-    for (const sensor of this.runtime.session.sensors) {
-      if (sensor.entity !== entity) continue;
+    if (!this.running) return;
+    const session = this.runtime.session;
+    const sensors = session.sensors.filter((sensor) => sensor.entity === entity);
+    if (!sensors.length) return;
+    // Mirror the physical input even when the light is in manual or off mode.
+    this.mqtt.publishState();
+    for (const sensor of sensors) {
       if (sensor.triggerMode === 'event') {
-        if (usable(state) && previous && state.state !== previous.state)
-          this.runtime.trigger(this.runtime.session, sensor.id);
-      } else
-        this.runtime.setOccupancy(
-          sensor.id,
-          Boolean(usable(state) && state.state === (sensor.activeState || 'on')),
-        );
+        if (!usable(state) || !usable(previous) || state.state === previous.state) continue;
+        this.mqtt.motionEvent(sensor);
+        if (session.mode === 'auto') this.runtime.trigger(session, sensor.id);
+      } else {
+        this.runtime.setOccupancy(sensor.id, this.sensorInput(sensor) === true);
+      }
     }
   }
   startSession(installation) {
@@ -231,13 +241,14 @@ export class Automation {
     this.mqtt.publishState(true);
     return result;
   }
-  start({ layout, settings, controllers, fps = 30 }) {
+  start({ layout, settings, controllers, fps = 30, keepControls = false }) {
     if (!this.haConfig) throw new Error('Configure Home Assistant first.');
     if ((this.runtime.session && !this.running) || this.runtime.identifying)
       throw new Error('Stop hardware commissioning before starting automation.');
     const compiled = compileLayout(layout);
     prepareControllers(compiled, controllers);
-    settings = validateSettings(settings);
+    const current = keepControls && this.running ? this.installation : null;
+    settings = validateSettings(current?.settings || settings);
     if (!Number.isInteger(fps) || fps < 5 || fps > 60)
       throw new Error('Choose a frame rate from 5 to 60 FPS.');
     if (!layout.sensors.some((s) => typeof s.entity === 'string' && s.entity.trim()))
@@ -257,8 +268,8 @@ export class Automation {
       settings,
       controllers,
       fps,
-      mode: 'auto',
-      profile: profileFor(settings),
+      mode: current?.mode || 'auto',
+      profile: current?.profile || profileFor(settings),
     };
     if (wasRunning) this.runtime.stop();
     this.store.data.installation = next;
@@ -286,6 +297,7 @@ export class Automation {
     const session = this.runtime.session;
     return {
       layout: this.installation.layout,
+      profile: this.installation.profile,
       token: session.token,
       ...this.runtime.snapshot(session),
     };
@@ -369,14 +381,17 @@ export class Automation {
     this.runtime.setMode(mode);
     if (mode === 'auto') this.reconcile();
     this.store.save();
-    this.mqtt.publishState(true);
+    this.mqtt.publishState();
     return this.status();
   }
   mqttState() {
-    if (!this.running) return { active: false };
+    const sensors = this.installation?.layout.sensors || noSensors;
+    if (!this.running) return { active: false, sensors };
     const session = this.runtime.session;
     return {
       active: true,
+      sensors,
+      input: (sensor) => this.sensorInput(sensor),
       settings: session.settings,
       mode: session.mode,
       profile: this.installation.profile,

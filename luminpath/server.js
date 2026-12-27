@@ -93,6 +93,7 @@ async function api(req, res, path) {
         break;
       case '/api/live/status':
         result = runtime.status(data.token);
+        if (automation.running) result.profile = automation.installation.profile;
         break;
       case '/api/live/command':
         result = runtime.session?.unattended

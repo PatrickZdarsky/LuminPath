@@ -111,7 +111,9 @@ The Home Assistant app automatically configures its own HA connection. For the s
 | Brightness profile | `day`, `evening`, `night`, `custom` |
 | Spatial effect | `flood` or `ripple` |
 | Brightness percentage | Exact 0–100% in 0.1% increments for deep dimming, independent of HA's 8-bit light slider |
-| Wave speed, hold time, release fade | Adjust the flood animation from HA |
+| Wave speed, front fade, hold time, release fade, event duration | Adjust the animation from HA |
+| Minimum LED level, maximum LED spacing | Configure sparse dimming |
+| Each layout sensor | Read-only motion binary sensor for occupancy or motion event for state changes. Select the original HA source in the inspector. |
 | HA connection, active motion sources, output errors | Diagnostic entities |
 
 Use the mode selector to resume automatic motion after a manual light or off command. The default night profile sets 0.1% and keeps the configured sparse-mask behavior. For time windows, sun elevation or other conditions, create HA automations to select a brightness profile or set the precise brightness number. For example, an HA automation triggered at 23:00 can select `night`, and another at 07:00 can select `day`. Lux sensors, helper switches and other HA conditions can be included using Home Assistant's normal automation editor. This keeps policy in the existing home automation system.

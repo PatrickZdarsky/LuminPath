@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import mqtt from 'mqtt';
 
 export const profiles = {
@@ -9,10 +10,23 @@ export const numberControls = {
   brightness: { name: 'Brightness percentage', min: 0, max: 100, step: 0.1, unit: '%' },
   speed: { name: 'Wave speed', min: 0.5, max: 10, step: 0.5, unit: 'm/s' },
   hold: { name: 'Hold time', min: 0, max: 30, step: 0.5, unit: 's' },
+  rise: { name: 'Front fade', min: 0.05, max: 1, step: 0.01, unit: 's' },
+  minimum: { name: 'Minimum LED level', min: 0.1, max: 100, step: 0.1, unit: '%' },
+  maxSpacing: { name: 'Maximum LED spacing', min: 0.02, max: 5, step: 0.01, unit: 'm' },
+  motionDuration: { name: 'Event duration', min: 0, max: 60, step: 0.1, unit: 's' },
   fade: { name: 'Release fade', min: 0.1, max: 8, step: 0.1, unit: 's' },
 };
 
-export function discoveryEntries(id) {
+const sensorKeys = new WeakMap();
+function sensorKey(sensor) {
+  if (sensorKeys.has(sensor)) return sensorKeys.get(sensor);
+  // IDs from imported plans can contain MQTT separators or wildcards.
+  const key = 'motion_' + createHash('sha256').update(sensor.id).digest('hex').slice(0, 20);
+  sensorKeys.set(sensor, key);
+  return key;
+}
+
+export function discoveryEntries(id, sensors = []) {
   const base = `luminpath/${id}`,
     device = {
       identifiers: [`luminpath_${id}`],
@@ -73,6 +87,28 @@ export function discoveryEntries(id) {
         ...(key === 'brightness' ? {} : { entity_category: 'config' }),
       }),
     ),
+    ...sensors.map((sensor) => {
+      const key = sensorKey(sensor);
+      const event = sensor.triggerMode === 'event';
+      const entry = entity(
+        event ? 'event' : 'binary_sensor',
+        key,
+        {
+          name: sensor.name || 'Motion',
+          icon: 'mdi:motion-sensor',
+          ...(event ? { event_types: ['motion'] } : { device_class: 'motion' }),
+        },
+        false,
+      );
+      const { payload } = entry;
+      delete payload.availability_topic;
+      payload.availability = [
+        { topic: common.availability_topic },
+        { topic: `${base}/${key}/availability` },
+      ];
+      payload.availability_mode = 'all';
+      return entry;
+    }),
     entity(
       'binary_sensor',
       'ha_connection',
@@ -115,11 +151,13 @@ export function mqttUrl(value) {
 }
 
 export class MqttHA {
-  constructor(id, { onCommand, getState }) {
+  constructor(id, { onCommand, getState, store }) {
     this.id = id;
     this.base = `luminpath/${id}`;
     this.onCommand = onCommand;
     this.getState = getState;
+    this.store = store;
+    this.sensors = null;
     this.client = null;
     this.status = 'disconnected';
     this.error = null;
@@ -174,26 +212,71 @@ export class MqttHA {
       } catch (error) {
         this.error = error.message;
       }
-      this.publishState(true);
+      this.publishState();
     });
   }
   publish(topic, payload, force = false) {
     if (!this.client?.connected) return;
     const text = typeof payload === 'string' ? payload : JSON.stringify(payload);
     if (!force && this.published.get(topic) === text) return;
-    this.published.set(topic, text);
+    if (text) this.published.set(topic, text);
+    else this.published.delete(topic);
     this.client.publish(topic, text, { qos: 1, retain: true });
   }
   discover() {
     this.published.clear();
-    for (const { topic, payload } of discoveryEntries(this.id)) this.publish(topic, payload, true);
+    this.sensors = null;
     this.publishState(true);
   }
+  syncDiscovery(sensors) {
+    if (this.sensors === sensors) return;
+    const entries = discoveryEntries(this.id, sensors);
+    const topics = entries.map(({ topic }) => topic);
+    const previous = this.store.data.mqttDiscovery || [];
+    const current = new Set(topics);
+    for (const topic of previous) {
+      if (current.has(topic)) continue;
+      // Remove retained discovery and state when a marker is deleted or changes type.
+      const key = topic.split('/').at(-2);
+      this.publish(topic, '', true);
+      this.publish(`${this.base}/${key}/state`, '', true);
+      this.publish(`${this.base}/${key}/availability`, '', true);
+    }
+    for (const { topic, payload } of entries) this.publish(topic, payload);
+    if (JSON.stringify(previous) !== JSON.stringify(topics)) {
+      this.store.data.mqttDiscovery = topics;
+      try {
+        this.store.save();
+      } catch (error) {
+        this.store.data.mqttDiscovery = previous;
+        this.error = error.message;
+        return;
+      }
+    }
+    this.sensors = sensors;
+  }
+  motionEvent(sensor) {
+    if (!this.client?.connected) return;
+    this.client.publish(
+      `${this.base}/${sensorKey(sensor)}/state`,
+      JSON.stringify({ event_type: 'motion' }),
+      { qos: 1, retain: false },
+    );
+  }
   publishState(force = false) {
+    if (!this.client?.connected) return;
     const state = this.getState();
+    this.syncDiscovery(state.sensors);
     this.publish(`${this.base}/availability`, state.active ? 'online' : 'offline', force);
     if (!state.active) return;
     const { settings, mode, profile, lit, haConnected, activeSensors, outputErrors } = state;
+    for (const sensor of state.sensors) {
+      const topic = `${this.base}/${sensorKey(sensor)}`;
+      const input = state.input(sensor);
+      if (input !== null && sensor.triggerMode !== 'event')
+        this.publish(`${topic}/state`, input ? 'ON' : 'OFF', force);
+      this.publish(`${topic}/availability`, input === null ? 'offline' : 'online', force);
+    }
     const [r, g, b] = settings.color
       .slice(1)
       .match(/.{2}/g)
@@ -209,10 +292,7 @@ export class MqttHA {
       mode,
       profile,
       effect: settings.effect,
-      brightness: String(settings.brightness),
-      speed: String(settings.speed),
-      hold: String(settings.hold),
-      fade: String(settings.fade),
+      ...Object.fromEntries(Object.keys(numberControls).map((key) => [key, String(settings[key])])),
       ha_connection: haConnected ? 'ON' : 'OFF',
       active_sensors: String(activeSensors),
       output_errors: String(outputErrors),
