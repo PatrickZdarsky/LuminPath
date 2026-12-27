@@ -84,6 +84,8 @@ See [ESPHome setup](DOCS.md#esphome-output) for the addressable light configurat
 
 ## Connect WLED and send a live animation
 
+See [WLED handover and white balance](DOCS.md#wled-handover-and-white-balance) for setup on tunable-white strips and restoring normal WLED operation.
+
 1. In WLED, configure the actual addressable LED count and pixel mapping. In **Sync settings → Realtime**, enable UDP realtime reception, use a finite timeout (for example 2–3 seconds), and check main-segment-only, LED map and realtime offset settings against the layout. Choose a known normal-mode preset for fallback. Preserve the controller's existing power limit. For LuminPath-controlled brightness, verify how WLED applies its realtime brightness and gamma settings. [WLED realtime settings](https://kno.wled.ge/features/settings/)
 2. In LuminPath, open **Hardware**. Each controller ID referenced by a strip has its own output adapter. Select **WLED / DDP** and enter its hostname or IPv4 address, physical pixel count, UDP port (WLED default `4048`) and HTTP port (normally `80`). Multiple strips/chunks on one controller share its address space. Leave other controllers on **Virtual output** when testing just one device.
 3. Click **Read device info** to compare the actual advertised LED count, firmware and current realtime mode. If needed, adopt the reported count and adjust the layout. Click **Identify LED** to send a single low-level index for two seconds and confirm the wiring direction. These actions run only when selected. The DDP stream owns the full configured address range; unmapped LEDs receive black.
@@ -108,7 +110,7 @@ The Home Assistant app automatically configures its own HA connection. For the s
 | --- | --- |
 | Managed light | On selects manual steady lighting, off disables lighting; standard RGB and brightness controls |
 | Lighting mode | `auto` (motion-driven), `manual` (steady light), `off` (black output while retaining ownership) |
-| Brightness profile | `day`, `evening`, `night`, `custom` |
+| Brightness profile | Named brightness and color presets from **Live view → Edit profiles**, plus `custom` for manual settings |
 | Spatial effect | `flood` or `ripple` |
 | Brightness percentage | Exact 0–100% in 0.1% increments for deep dimming, independent of HA's 8-bit light slider |
 | Wave speed, front fade, hold time, release fade, event duration | Adjust the animation from HA |
@@ -116,7 +118,7 @@ The Home Assistant app automatically configures its own HA connection. For the s
 | Each layout sensor | Read-only motion binary sensor for occupancy or motion event for state changes. Select the original HA source in the inspector. |
 | HA connection, active motion sources, output errors | Diagnostic entities |
 
-Use the mode selector to resume automatic motion after a manual light or off command. The default night profile sets 0.1% and keeps the configured sparse-mask behavior. For time windows, sun elevation or other conditions, create HA automations to select a brightness profile or set the precise brightness number. For example, an HA automation triggered at 23:00 can select `night`, and another at 07:00 can select `day`. Lux sensors, helper switches and other HA conditions can be included using Home Assistant's normal automation editor. This keeps policy in the existing home automation system.
+Use the mode selector to resume automatic motion after a manual light or off command. The default night profile sets 0.1% and keeps the configured sparse-mask behavior. Set each profile’s brightness and warm-to-cold white temperature or RGB color in the editor. Saving updates the MQTT selector and any active profile immediately. For time windows, sun elevation or other conditions, create HA automations to select a brightness profile or set the precise brightness number. For example, an HA automation triggered at 23:00 can select `night`, and another at 07:00 can select `day`. Lux sensors, helper switches and other HA conditions can be included using Home Assistant's normal automation editor. This keeps policy in the existing home automation system.
 
 The local configuration file defaults to `.data/config.json` under the project, or set `LUMINPATH_DATA_DIR` to choose another persistent directory. HA access tokens and MQTT passwords are stored there with restricted file permissions and are never included in the editor's layout exports or status API. Keep the service reachable to HA/WLED on the local network. The development editor binds to loopback by default. The Home Assistant app supports automatic startup and sidebar ingress. Standalone operation remains available for development.
 

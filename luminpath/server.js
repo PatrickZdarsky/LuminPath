@@ -128,6 +128,9 @@ async function api(req, res, path) {
       case '/api/ha/stop':
         result = automation.stop();
         break;
+      case '/api/ha/profiles':
+        result = automation.saveProfiles(data);
+        break;
       case '/api/ha/control':
         result = automation.control(data.key, data.value);
         break;

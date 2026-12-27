@@ -1,6 +1,7 @@
 import { mkdirSync, readFileSync, writeFileSync, renameSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { defaultProfiles } from '../src/profiles.js';
 
 export class ConfigStore {
   constructor(directory) {
@@ -11,6 +12,7 @@ export class ConfigStore {
       ha: null,
       mqtt: null,
       installation: null,
+      profiles: structuredClone(defaultProfiles),
       draft: null,
       mqttAutoDisabled: false,
     };

@@ -10,6 +10,8 @@ import {
 } from './geometry.js';
 import { HardwareClient, api } from './hardware.js';
 import { HAUI } from './ha-ui.js';
+import { defaultProfiles, profileFor } from './profiles.js';
+import { colorPicker, profileOptions, setupProfiles } from './profile-ui.js';
 import {
   resizeEdge,
   splitEdge,
@@ -101,10 +103,13 @@ let view = { x: 0, y: 0, w: 10, h: 10 },
   fittedWidth = 10;
 let editingPlan = null,
   eventLog = [],
-  selectedProfile =
-    settings.brightness === defaultSettings.brightness && settings.color === defaultSettings.color
-      ? 'day'
-      : 'custom';
+  profiles = defaultProfiles,
+  selectedProfile = profileFor(profiles, settings);
+const lightColor = colorPicker($('light-color'), (color) => {
+  settings.color = color;
+  selectedProfile = 'custom';
+  syncSettings();
+});
 const pixelLayer = $('pixel-layer');
 const pixelPaths = [];
 function pixelPath(index) {
@@ -1115,7 +1120,6 @@ function syncSettings(propagate = true) {
     'brightness',
     'minimum',
     'maxSpacing',
-    'color',
     'effect',
   ])
     $(id).value = settings[id];
@@ -1131,11 +1135,8 @@ function syncSettings(propagate = true) {
     settings.effect === 'flood'
       ? 'Light follows the floor plan from each triggered sensor. Overlapping waves merge naturally.'
       : 'A soft pulse travels out from each sensor and fades behind its moving front.';
-  document
-    .querySelectorAll('[data-profile]')
-    .forEach((button) =>
-      button.classList.toggle('selected', button.dataset.profile === selectedProfile),
-    );
+  lightColor.set(settings.color);
+  profileOptions($('profile'), profiles, selectedProfile);
   const sparse = settings.brightness > 0 && settings.brightness < settings.minimum;
   $('sparse-info').querySelector('strong').textContent =
     settings.brightness === 0 ? 'Output off' : sparse ? 'Sparse output' : 'Continuous output';
@@ -1442,24 +1443,53 @@ $('effect').onchange = () => {
   settings.effect = $('effect').value;
   syncSettings();
 };
-$('color').oninput = () => {
-  settings.color = $('color').value;
-  selectedProfile = 'custom';
-  syncSettings();
-};
 $('brightness-slider').oninput = () => {
   const value = Number($('brightness-slider').value);
   settings.brightness = value === 0 ? 0 : Math.round((Math.pow(1001, value / 2) - 1) * 10) / 100;
   selectedProfile = 'custom';
   syncSettings();
 };
-for (const button of document.querySelectorAll('[data-profile]'))
-  button.onclick = () => {
-    selectedProfile = button.dataset.profile;
-    const profiles = { day: [45, '#ffc58c'], evening: [10, '#ffb273'], night: [0.1, '#ffb47c'] };
-    [settings.brightness, settings.color] = profiles[selectedProfile];
-    syncSettings();
-  };
+$('profile').onchange = async () => {
+  const name = $('profile').value;
+  if (hardware.active) {
+    try {
+      await api('/api/ha/control', { key: 'profile', value: name });
+    } catch (error) {
+      message(error.message);
+      profileOptions($('profile'), profiles, selectedProfile);
+    }
+    return;
+  }
+  const profile = profiles.find((item) => item.name === name);
+  if (profile) {
+    settings.brightness = profile.brightness;
+    settings.color = profile.color;
+  }
+  selectedProfile = name;
+  syncSettings(false);
+};
+function updateProfiles(next) {
+  if (JSON.stringify(profiles) === JSON.stringify(next)) return;
+  profiles = next;
+  if (!hardware.active) {
+    const current = profiles.find((item) => item.name === selectedProfile);
+    if (current) {
+      settings.brightness = current.brightness;
+      settings.color = current.color;
+    } else selectedProfile = 'custom';
+    syncSettings(false);
+  }
+  profileOptions($('profile'), profiles, selectedProfile);
+}
+setupProfiles(
+  () => profiles,
+  () => settings,
+  (status) => {
+    haUI.status = status;
+    haUI.update();
+    updateProfiles(status.automation.profiles);
+  },
+);
 $('save').onclick = async () => {
   if (!compileCurrent(false)) return;
   try {
@@ -1581,12 +1611,14 @@ function showActive(result) {
 const haUI = new HAUI({
   getLayout: () => layout,
   getSettings: () => settings,
+  getProfile: () => selectedProfile,
   prepareStart: () => compileCurrent(false),
   onMonitor: (result) => {
     editingPlan = { layout: clone(result.layout), settings: validatedSettings(result.settings) };
     showActive(result);
   },
   onStatus: async (running) => {
+    updateProfiles(haUI.status.automation.profiles);
     if (!running && hardware.active) hardware.endLocal();
     if (!running || mode !== 'live' || hardware.active) return;
     const result = await api('/api/ha/monitor', {});

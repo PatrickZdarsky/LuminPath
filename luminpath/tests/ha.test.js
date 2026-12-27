@@ -16,6 +16,7 @@ import { Automation } from '../backend/automation.js';
 import { Activity } from '../src/engine.js';
 import { defaultSettings, exampleLayout } from '../src/example.js';
 import { discoveryEntries } from '../backend/mqtt-ha.js';
+import { defaultProfiles, validateProfiles, whiteColor, whiteSteps } from '../src/profiles.js';
 
 async function until(test, timeout = 5000) {
   const end = Date.now() + timeout;
@@ -155,6 +156,21 @@ test('HA WebSocket authenticates, subscribes, reads initial entities, and reconn
     fake.close();
   }
 });
+test('profile names and levels are validated and white slider settings round-trip', () => {
+  const profile = { name: 'Late walk', brightness: 0.2, color: whiteColor(2700) };
+  assert.equal(whiteSteps.get(profile.color), 2700);
+  assert.equal(whiteSteps.get(whiteColor(6500)), 6500);
+  assert.deepEqual(validateProfiles([profile]), [profile]);
+  for (const invalid of [
+    { name: 'CUSTOM' },
+    { name: '  ' },
+    { brightness: 101 },
+    { color: 'blue' },
+  ])
+    assert.throws(() => validateProfiles([{ ...profile, ...invalid }]));
+  assert.throws(() => validateProfiles([profile, { ...profile, name: ' late WALK ' }]));
+});
+
 test('MQTT discovery exposes light, mode, profile, precision brightness, effect and timings', () => {
   const entries = discoveryEntries('test');
   assert.ok(
@@ -307,6 +323,19 @@ test('HA motion, rapid succession, MQTT controls and persisted unattended restar
     await observer.publishAsync(`${base}/mode/set`, 'auto');
     await until(() => runtime.session.mode === 'auto');
     assert.ok(runtime.session.activity.sources.get('sensor-b')?.occupied);
+    const profileTopic = `homeassistant/select/luminpath_${store.data.id}/profile/config`;
+    const late = { name: 'Late walk', brightness: 0.2, color: whiteColor(2700) };
+    automation.saveProfiles({ profiles: [...defaultProfiles, late] });
+    await until(() => JSON.parse(messages.get(profileTopic)).options.includes('Late walk'));
+    await observer.publishAsync(`${base}/profile/set`, 'Late walk');
+    await until(() => messages.get(`${base}/profile/state`) === 'Late walk');
+    assert.equal(runtime.session.settings.color, late.color);
+    assert.equal(runtime.session.settings.brightness, 0.2);
+    const edited = { ...late, brightness: 3.5, color: whiteColor(6500) };
+    automation.saveProfiles({ profiles: [...defaultProfiles, edited] });
+    await until(() => messages.get(`${base}/brightness/state`) === '3.5');
+    assert.equal(runtime.session.settings.color, edited.color);
+    assert.equal(runtime.session.mode, 'auto');
     assert.equal(JSON.stringify(automation.status()).includes('test-token'), false);
     assert.equal(statSync(store.path).mode & 0o777, 0o600);
     assert.ok(readFileSync(store.path, 'utf8').includes('test-token'));
@@ -320,7 +349,13 @@ test('HA motion, rapid succession, MQTT controls and persisted unattended restar
     automation = new Automation(runtime, store);
     await until(() => automation.ha.status === 'connected' && automation.running);
     assert.equal(runtime.session.mode, 'auto');
-    assert.equal(runtime.session.settings.color, '#ff8040');
+    assert.equal(runtime.session.settings.color, edited.color);
+    assert.equal(automation.installation.profile, 'Late walk');
+    assert.deepEqual(automation.status().automation.profiles.at(-1), edited);
+    automation.saveProfiles({ profiles: defaultProfiles });
+    await until(() => !JSON.parse(messages.get(profileTopic)).options.includes('Late walk'));
+    assert.equal(automation.installation.profile, 'custom');
+    assert.equal(runtime.session.settings.color, edited.color);
     assert.ok(runtime.session.activity.sources.get('sensor-b')?.occupied);
     const revised = structuredClone(layout);
     revised.sensors[0].name = 'Renamed detector';

@@ -1,11 +1,8 @@
 import { createHash } from 'node:crypto';
 import mqtt from 'mqtt';
 
-export const profiles = {
-  day: { brightness: 45, color: '#ffc58c' },
-  evening: { brightness: 10, color: '#ffb273' },
-  night: { brightness: 0.1, color: '#ffb47c' },
-};
+import { defaultProfiles } from '../src/profiles.js';
+
 export const numberControls = {
   brightness: { name: 'Brightness percentage', min: 0, max: 100, step: 0.1, unit: '%' },
   speed: { name: 'Wave speed', min: 0.5, max: 10, step: 0.5, unit: 'm/s' },
@@ -26,7 +23,7 @@ function sensorKey(sensor) {
   return key;
 }
 
-export function discoveryEntries(id, sensors = []) {
+export function discoveryEntries(id, sensors = [], profiles = defaultProfiles) {
   const base = `luminpath/${id}`,
     device = {
       identifiers: [`luminpath_${id}`],
@@ -68,7 +65,7 @@ export function discoveryEntries(id, sensors = []) {
     }),
     entity('select', 'profile', {
       name: 'Brightness profile',
-      options: ['day', 'evening', 'night', 'custom'],
+      options: [...profiles.map((profile) => profile.name), 'custom'],
       icon: 'mdi:theme-light-dark',
     }),
     entity('select', 'effect', {
@@ -229,8 +226,9 @@ export class MqttHA {
     this.publishState(true);
   }
   syncDiscovery(sensors) {
-    if (this.sensors === sensors) return;
-    const entries = discoveryEntries(this.id, sensors);
+    const profiles = this.store.data.profiles;
+    if (this.sensors === sensors && this.profiles === profiles) return;
+    const entries = discoveryEntries(this.id, sensors, profiles);
     const topics = entries.map(({ topic }) => topic);
     const previous = this.store.data.mqttDiscovery || [];
     const current = new Set(topics);
@@ -254,6 +252,7 @@ export class MqttHA {
       }
     }
     this.sensors = sensors;
+    this.profiles = profiles;
   }
   motionEvent(sensor) {
     if (!this.client?.connected) return;

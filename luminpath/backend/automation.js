@@ -2,20 +2,12 @@ import { compileLayout } from '../src/geometry.js';
 import { prepareControllers } from './output-dispatch.js';
 import { validateSettings } from './live.js';
 import { HAClient, websocketUrl } from './ha-client.js';
-import { MqttHA, mqttUrl, numberControls, profiles } from './mqtt-ha.js';
+import { MqttHA, mqttUrl, numberControls } from './mqtt-ha.js';
+import { validateProfiles, profileFor } from '../src/profiles.js';
 
 const usable = (state) => state && !['unknown', 'unavailable'].includes(state.state);
 const noSensors = [];
 const modeValues = ['auto', 'manual', 'off'];
-function profileFor(settings) {
-  return (
-    Object.entries(profiles).find(
-      ([, profile]) =>
-        profile.brightness === settings.brightness && profile.color === settings.color,
-    )?.[0] || 'custom'
-  );
-}
-
 export class Automation {
   constructor(runtime, store, supervisor = null) {
     this.runtime = runtime;
@@ -124,6 +116,7 @@ export class Automation {
         name: installation?.layout?.name || '',
         mode: installation?.mode || 'auto',
         profile: installation?.profile || 'custom',
+        profiles: this.store.data.profiles,
         activeSensors: this.running
           ? this.runtime.session.activity.active(
               this.runtime.session.time,
@@ -241,7 +234,7 @@ export class Automation {
     this.mqtt.publishState(true);
     return result;
   }
-  start({ layout, settings, controllers, fps = 30, keepControls = false }) {
+  start({ layout, settings, profile, controllers, fps = 30, keepControls = false }) {
     if (!this.haConfig) throw new Error('Configure Home Assistant first.');
     if ((this.runtime.session && !this.running) || this.runtime.identifying)
       throw new Error('Stop hardware commissioning before starting automation.');
@@ -269,7 +262,7 @@ export class Automation {
       controllers,
       fps,
       mode: current?.mode || 'auto',
-      profile: current?.profile || profileFor(settings),
+      profile: current?.profile || profileFor(this.store.data.profiles, settings, profile),
     };
     if (wasRunning) this.runtime.stop();
     this.store.data.installation = next;
@@ -323,11 +316,47 @@ export class Automation {
     if (data.action === 'reset') this.reconcile();
     if (data.settings && JSON.stringify(before) !== JSON.stringify(result.settings)) {
       this.installation.settings = result.settings;
-      this.installation.profile = profileFor(result.settings);
+      this.installation.profile = profileFor(
+        this.store.data.profiles,
+        result.settings,
+        this.installation.profile,
+      );
       this.store.save();
     }
     this.mqtt.publishState(true);
     return result;
+  }
+  saveProfiles({ profiles, previous }) {
+    const data = this.store.data;
+    if (previous && JSON.stringify(previous) !== JSON.stringify(data.profiles))
+      throw new Error('Profiles changed elsewhere. Reopen the editor to see the latest values.');
+    const next = validateProfiles(profiles);
+    const oldProfiles = data.profiles;
+    const installation = data.installation;
+    data.profiles = next;
+    if (installation && installation.profile !== 'custom') {
+      const current = next.find((item) => item.name === installation.profile);
+      data.installation = current
+        ? {
+            ...installation,
+            settings: {
+              ...installation.settings,
+              brightness: current.brightness,
+              color: current.color,
+            },
+          }
+        : { ...installation, profile: 'custom' };
+    }
+    try {
+      this.store.save();
+    } catch (error) {
+      data.profiles = oldProfiles;
+      data.installation = installation;
+      throw error;
+    }
+    if (this.running) this.runtime.session.settings = data.installation.settings;
+    this.mqtt.publishState(true);
+    return this.status();
   }
   control(key, payload) {
     if (!this.running) throw new Error('Start LuminPath automation first.');
@@ -342,15 +371,16 @@ export class Automation {
     } else if (key === 'profile') {
       if (payload === 'custom') profile = 'custom';
       else {
-        if (!Object.hasOwn(profiles, payload)) throw new Error('Unknown brightness profile.');
-        settings = { ...settings, ...profiles[payload] };
+        const preset = this.store.data.profiles.find((item) => item.name === payload);
+        if (!preset) throw new Error('Unknown brightness profile.');
+        settings = { ...settings, brightness: preset.brightness, color: preset.color };
         profile = payload;
       }
     } else if (key === 'effect') settings.effect = payload;
     else if (Object.hasOwn(numberControls, key)) {
       if (String(payload).trim() === '') throw new Error('Enter a numeric value.');
       settings[key] = Number(payload);
-      if (key === 'brightness') profile = profileFor(settings);
+      if (key === 'brightness') profile = profileFor(this.store.data.profiles, settings, profile);
     } else if (key === 'light') {
       const command = typeof payload === 'string' ? JSON.parse(payload) : payload;
       if (!command || typeof command !== 'object') throw new Error('Invalid light command.');
@@ -371,7 +401,8 @@ export class Automation {
           throw new Error('Invalid RGB color.');
         settings.color = '#' + rgb.map((v) => v.toString(16).padStart(2, '0')).join('');
       }
-      if (command.brightness !== undefined || command.color) profile = profileFor(settings);
+      if (command.brightness !== undefined || command.color)
+        profile = profileFor(this.store.data.profiles, settings, profile);
     } else throw new Error('Unknown automation control.');
     settings = validateSettings(settings);
     session.settings = settings;

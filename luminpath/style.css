@@ -651,21 +651,59 @@ input[type='range'] {
 .right-panel #effect-settings > .section-heading {
   margin: 15px 0 8px;
 }
-.profile-options {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 5px;
-  margin-bottom: 12px;
+.profile-options,
+.profile-fields,
+.white-picker,
+.color-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
-.profile-options button {
-  padding: 5px 4px;
+.profile-options select, .profile-fields label:first-child, .white-controls {
+  min-width: 0;
+  flex: 1;
+}
+.profile-fields label:nth-child(2) {
+  width: 110px;
+}
+.profile-fields button {
+  margin-top: 6px;
+}
+.white-picker {
+  margin: 12px 0;
+  font-size: 12px;
+}
+.white-picker output {
+  float: right;
+  font-variant-numeric: tabular-nums;
+}
+.white-picker input[type='range'] {
+  appearance: none;
+  background: linear-gradient(90deg, #ff8300, #ffaa60, #ffcea6, #fff, #bfd3ff);
+  height: 9px;
+  border-radius: 6px;
+  margin: 10px 0 6px;
+}
+.white-labels {
+  display: flex;
+  justify-content: space-between;
+  color: var(--muted);
+  font-size: 10px;
+}
+.color-tools button {
+  padding: 5px;
   font-size: 11px;
-  min-height: 30px;
 }
-.profile-options button.selected {
-  border-color: #729e7f;
-  background: #2c4938;
-  color: #c8f0d2;
+.white-picker [hidden] {
+  display: none;
+}
+#profiles-error:not(:empty) {
+  margin-top: 12px;
+}
+@media (max-width: 480px) {
+  .profile-fields { flex-wrap: wrap; }
+  .profile-fields label:first-child { flex-basis: 100%; }
+  .profile-fields label:nth-child(2) { flex: 1; }
 }
 .unit-input {
   display: flex;

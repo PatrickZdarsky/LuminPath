@@ -1,4 +1,5 @@
 import { api } from './hardware.js';
+import { profileOptions } from './profile-ui.js';
 
 const $ = (id) => document.getElementById(id);
 const element = (tag, text, className) => {
@@ -9,10 +10,20 @@ const element = (tag, text, className) => {
 };
 
 export class HAUI {
-  constructor({ getLayout, getSettings, prepareStart, onMonitor, onStatus, onStop, notify }) {
+  constructor({
+    getLayout,
+    getSettings,
+    getProfile,
+    prepareStart,
+    onMonitor,
+    onStatus,
+    onStop,
+    notify,
+  }) {
     Object.assign(this, {
       getLayout,
       getSettings,
+      getProfile,
       prepareStart,
       onMonitor,
       onStatus,
@@ -117,7 +128,7 @@ export class HAUI {
         : 'Automation stopped';
     if (automation.error) $('ha-automation-status').textContent += ` · ${automation.error}`;
     $('ha-mode').value = automation.mode;
-    $('ha-profile').value = automation.profile;
+    profileOptions($('ha-profile'), automation.profiles, automation.profile);
     for (const id of ['ha-stop', 'ha-mode', 'ha-profile'])
       $(id).disabled = this.busy || !automation.running;
     $('ha-start').disabled = this.busy || !ha.configured;
@@ -169,6 +180,7 @@ export class HAUI {
       const result = await api('/api/ha/start', {
         layout,
         settings: this.getSettings(),
+        profile: this.getProfile(),
         keepControls: this.status?.automation.running,
         controllers: layout.controllers || [],
         fps: layout.outputFps || 30,

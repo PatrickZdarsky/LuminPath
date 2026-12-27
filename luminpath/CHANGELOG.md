@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.0
+
+- Added editable brightness and color profiles with custom names, persistent storage and automatic MQTT selector updates.
+- Added a warm-to-cold white slider and optional RGB picker for live output and profiles.
+- Documented WLED realtime handover and white-channel setup.
+
 ## 0.4.0
 
 - Added one MQTT motion entity per layout marker, with availability tracking and automatic cleanup when a marker is removed.

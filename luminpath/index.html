@@ -198,9 +198,8 @@
           </div>
           <div class="section-heading">LIGHT PROFILE</div>
           <div class="profile-options">
-            <button data-profile="day" class="selected">☀ Day</button
-            ><button data-profile="evening">◒ Eve</button
-            ><button data-profile="night">☾ Night</button>
+            <select id="profile" aria-label="Brightness profile"></select>
+            <button id="edit-profiles">Edit profiles</button>
           </div>
           <label class="field inline"
             >Brightness
@@ -216,9 +215,7 @@
             step="0.01"
             aria-label="Brightness logarithmic slider"
           />
-          <label class="field inline"
-            >Color <input type="color" id="color" aria-label="Light color"
-          /></label>
+          <div id="light-color"></div>
           <label class="field inline"
             >Minimum LED level
             <div class="unit-input">
@@ -352,13 +349,8 @@
                 <option value="off">Off</option>
               </select></label
             ><label class="field"
-              >Brightness profile<select id="ha-profile" disabled>
-                <option value="day">Day</option>
-                <option value="evening">Evening</option>
-                <option value="night">Night</option>
-                <option value="custom">Custom</option>
-              </select></label
-            >
+              >Brightness profile<select id="ha-profile" disabled></select
+            ></label>
           </div>
           <p class="controller-note">
             Apply the current layout and its hardware configuration to start automation. It
@@ -375,6 +367,67 @@
         <button id="ha-start" class="primary" disabled>Apply layout &amp; start</button>
       </div>
     </dialog>
+    <dialog id="profiles-dialog" class="hardware-dialog">
+      <form id="profiles-form">
+        <div class="hardware-heading">
+          <h2>Brightness profiles</h2>
+          <button
+            type="button"
+            class="icon-btn"
+            id="profiles-close"
+            aria-label="Cancel profile changes"
+          >
+            ×
+          </button>
+        </div>
+        <div class="hardware-body">
+          <p class="hardware-intro">
+            Each name becomes an option in Home Assistant. Saving updates the active profile
+            immediately. Renaming or removing a profile changes its option in HA automations.
+          </p>
+          <div id="profile-rows"></div>
+          <button type="button" id="add-profile">+ Add profile</button>
+          <p id="profiles-error" class="hardware-message error" role="alert"></p>
+        </div>
+        <div class="hardware-footer">
+          <button type="button" id="profiles-cancel">Cancel</button>
+          <button id="profiles-save" class="primary">Save profiles</button>
+        </div>
+      </form>
+    </dialog>
+    <template id="color-picker">
+      <div class="white-picker">
+        <div class="white-controls">
+          <label
+            >White temperature <output></output>
+            <input
+              type="range"
+              min="1900"
+              max="10000"
+              step="50"
+              aria-label="White temperature in Kelvin"
+            />
+          </label>
+          <div class="white-labels"><span>Warm white</span><span>Cold white</span></div>
+        </div>
+        <div class="color-tools">
+          <button type="button" class="quiet">RGB</button>
+          <input type="color" aria-label="RGB color" />
+        </div>
+      </div>
+    </template>
+    <template id="profile-row">
+      <section class="controller-card">
+        <div class="profile-fields">
+          <label class="field">Name<input required maxlength="40" /></label>
+          <label class="field"
+            >Brightness (%)<input type="number" min="0" max="100" step="0.1" required
+          /></label>
+          <button type="button" class="danger">Remove</button>
+        </div>
+        <div class="profile-color"></div>
+      </section>
+    </template>
     <script type="module" src="./src/app.js"></script>
   </body>
 </html>
