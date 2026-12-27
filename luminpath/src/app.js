@@ -713,6 +713,22 @@ function setTool(next) {
   renderInspector();
   showNote();
 }
+function nextControllerName() {
+  const names = new Set(assignedControllers(layout).map((c) => c.id));
+  let index = 1;
+  while (names.has(`Virtual ${index}`)) index++;
+  return `Virtual ${index}`;
+}
+$('add-controller').onclick = () => {
+  if (mode !== 'edit') setMode('edit');
+  if (tool !== 'select') setTool('select');
+  const id = nextControllerName();
+  (layout.controllers ||= []).push({ id, type: 'virtual' });
+  setSelection('controller', id);
+  const name = $('controller-name');
+  name.focus();
+  name.select();
+};
 function finishDraw() {
   if (!['boundary', 'obstacle', 'strip', 'chunk'].includes(tool)) return;
   const points = clone(draft),
@@ -741,7 +757,7 @@ function finishDraw() {
     layout.strips.push({
       id,
       name: `Strip ${layout.strips.length + 1}`,
-      controller: `Virtual ${layout.strips.length + 1}`,
+      controller: nextControllerName(),
       firstIndex: 0,
       count,
       reversed: false,
@@ -966,8 +982,49 @@ function renderInspector() {
         ),
       );
     }
-    panel.append(info(`${controller.minimum} mapped addresses required`), list);
-    buttons.append(action('Controller settings', () => hardware.open(controller.id)));
+    const card = hardware.controllerCard(controller, true);
+    const name = document.createElement('input');
+    name.id = 'controller-name';
+    name.value = controller.id;
+    const label = document.createElement('label');
+    label.className = 'field';
+    label.append('Controller name', name);
+    const save = () => {
+      try {
+        const id = name.value.trim();
+        if (!id || assignedControllers(layout).some((c) => c.id !== controller.id && c.id === id))
+          throw new Error('Enter a unique controller name.');
+        const config = hardware.read(card);
+        config.id = id;
+        const configs = (layout.controllers ||= []);
+        const index = configs.findIndex((c) => c.id === controller.id);
+        if (index < 0) configs.push(config);
+        else configs[index] = config;
+        for (const strip of layout.strips)
+          if (strip.controller === controller.id) strip.controller = id;
+        selection.id = id;
+        compileCurrent();
+      } catch (error) {
+        message(error.message);
+      }
+    };
+    name.onkeydown = (event) => {
+      if (event.key === 'Enter') save();
+    };
+    panel.append(label, card.card, action('Apply controller', save), list);
+    if (!list.children.length) {
+      buttons.append(
+        action(
+          'Remove controller',
+          () => {
+            layout.controllers = layout.controllers.filter((c) => c.id !== controller.id);
+            selection = null;
+            compileCurrent();
+          },
+          'danger',
+        ),
+      );
+    }
   } else if (selection.type === 'strip') {
     const s = layout.strips.find((s) => s.id === selection.id);
     if (!s) return;
@@ -991,9 +1048,20 @@ function renderInspector() {
     const offset = chunks.slice(0, selectedChunk).reduce((a, c) => a + c.count, 0),
       total = stripPixelCount(s);
     const first = s.firstIndex + (s.reversed ? total - offset - chunk.count : offset);
+    const controllerField = document.createElement('label');
+    controllerField.className = 'field';
+    const controllerSelect = document.createElement('select');
+    controllerSelect.id = 'strip-controller';
+    for (const c of assignedControllers(layout)) controllerSelect.add(new Option(c.id, c.id));
+    controllerSelect.value = s.controller;
+    controllerSelect.onchange = () => {
+      s.controller = controllerSelect.value;
+      compileCurrent();
+    };
+    controllerField.append('Controller', controllerSelect);
     panel.append(
       field('Strip name', s.name, (v) => (s.name = v)),
-      field('Controller', s.controller, (v) => (s.controller = v)),
+      controllerField,
       field('First LED index', s.firstIndex, (v) => (s.firstIndex = v), {
         type: 'number',
         min: 0,

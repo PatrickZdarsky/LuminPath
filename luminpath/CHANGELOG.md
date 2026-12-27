@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.0
+
+- Create and edit controllers in the layout inspector before assigning strips.
+- Choose controllers from a dropdown and retain strip assignments when renaming controllers.
+
 ## 0.7.0
 
 - Added controller selection in the floor plan sidebar, with assigned strips and hardware settings in the inspector.

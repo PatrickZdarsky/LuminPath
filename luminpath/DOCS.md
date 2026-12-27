@@ -12,6 +12,10 @@ LuminPath is a local spatial lighting controller for addressable LED strips. Mod
 6. For WLED, configure WLED's UDP realtime reception and a finite realtime timeout, with a known fallback mode. Start live output only when ready to test hardware. The default DDP destination port is 4048. [WLED realtime settings](https://kno.wled.ge/features/settings/)
 7. Under **Home Assistant**, choose **Apply layout & start** to enable unattended automation. Closing the sidebar does not stop it. **Live view** automatically shows the active layout and the latest RGB data sent per controller. **Edit layout** opens the draft while automation continues. **Stop automation** releases the stream. The applied installation resumes on app restart if enabled.
 
+## Controllers and strips
+
+Use **+** beside **Controllers** to add a controller. Name it, choose an output and select **Apply controller**. Select a strip and choose its controller from the dropdown. For multiple strips sharing an output, use distinct LED address ranges. Renaming a controller updates its assigned strips. Remove a controller after moving its strips elsewhere. Use **Save layout** to keep the draft and **Apply layout & start** to activate it.
+
 ## WLED handover and white balance
 
 LuminPath reads WLED device information and sends temporary RGB frames over DDP. It does not flash firmware, edit presets or change WLED settings. Before changing settings, download the configuration and presets under **Config → Security & Updates → Backup & Restore**. Keep the existing firmware and preset for the old hallway effect.

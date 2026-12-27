@@ -41,13 +41,13 @@ function input(type, value, options = {}) {
 }
 
 export function assignedControllers(layout) {
-  const ids = new Map();
+  const existing = Array.isArray(layout.controllers) ? layout.controllers : [];
+  const ids = new Map(existing.map((c) => [c.id, 0]));
   for (const strip of layout.strips)
     ids.set(
       strip.controller,
       Math.max(ids.get(strip.controller) || 0, strip.firstIndex + stripPixelCount(strip)),
     );
-  const existing = Array.isArray(layout.controllers) ? layout.controllers : [];
   return [...ids].map(([id, minimum]) => ({
     ...(existing.find((c) => c.id === id) || {
       type: 'virtual',
@@ -89,114 +89,18 @@ export class HardwareClient {
   get active() {
     return Boolean(this.token);
   }
-  open(id) {
+  open() {
     this.render();
     $('hardware-dialog').showModal();
-    if (id) this.cards.find((card) => card.id === id)?.card.scrollIntoView({ block: 'start' });
   }
   render() {
     const list = $('hardware-controllers');
     list.replaceChildren();
     this.cards = [];
     for (const config of assignedControllers(this.getLayout())) {
-      const card = element('section', undefined, 'controller-card');
-      const title = element('div', undefined, 'controller-heading');
-      title.append(
-        element('strong', config.id),
-        element('span', `${config.minimum} mapped addresses required`),
-      );
-      card.append(title);
-      const select = element('select');
-      select.setAttribute('aria-label', `${config.id} output protocol`);
-      for (const [type, label] of [
-        ['virtual', 'Virtual output'],
-        ['ddp', 'WLED / DDP'],
-        ['esphome', 'ESPHome / DNRGB'],
-      ]) {
-        const option = element('option', label);
-        option.value = type;
-        select.append(option);
-      }
-      select.value = Object.hasOwn(udpPorts, config.type) ? config.type : 'virtual';
-      card.append(field('Output adapter', select));
-      const detail = element('div', undefined, 'controller-detail');
-      const host = input('text', config.host || '', { placeholder: '192.168.1.50 or wled.local' });
-      const count = input('number', config.pixelCount || config.minimum, {
-        min: config.minimum,
-        max: 20000,
-        step: 1,
-      });
-      const port = input('number', config.port || udpPorts[select.value] || udpPorts.ddp, {
-        min: 1,
-        max: 65535,
-        step: 1,
-      });
-      const httpPort = input('number', config.httpPort || 80, { min: 1, max: 65535, step: 1 });
-      const index = input('number', 0, {
-        min: 0,
-        max: Math.max(0, (config.pixelCount || config.minimum) - 1),
-        step: 1,
-      });
-      detail.append(field('WLED host / IP', host));
-      const pair = element('div', undefined, 'controller-fields');
-      pair.append(
-        field('Physical pixel count', count),
-        field('DDP UDP port', port),
-        field('WLED HTTP port', httpPort),
-        field('Identify LED index', index),
-      );
-      detail.append(pair);
-      const actions = element('div', undefined, 'controller-actions');
-      const probe = element('button', 'Read device info');
-      const identify = element('button', 'Identify LED');
-      actions.append(probe, identify);
-      detail.append(actions);
-      const note = element(
-        'p',
-        'Read device info to compare the configured LED count with the controller. Identify briefly lights a single address.',
-        'controller-note',
-      );
-      detail.append(note);
-      card.append(detail);
-      list.append(card);
-      const item = {
-        card,
-        id: config.id,
-        minimum: config.minimum,
-        select,
-        host,
-        count,
-        port,
-        httpPort,
-        index,
-        probe,
-        identify,
-        note,
-        detail,
-      };
+      const item = this.controllerCard(config);
+      list.append(item.card);
       this.cards.push(item);
-      const showAdapter = () => {
-        const esp = select.value === 'esphome';
-        detail.hidden = select.value === 'virtual';
-        probe.hidden = httpPort.parentElement.hidden = esp;
-        host.previousElementSibling.textContent = esp ? 'ESPHome host / IP' : 'WLED host / IP';
-        port.previousElementSibling.textContent = esp ? 'DNRGB UDP port' : 'DDP UDP port';
-        note.textContent = esp
-          ? 'Turn on the ESPHome light and select its WLED effect. Match the LED count and UDP port. The strip blanks after one second without packets.'
-          : 'Read device info to compare the configured LED count with the controller. Identify briefly lights a single address.';
-      };
-      select.onchange = () => {
-        if (select.value !== 'virtual') port.value = udpPorts[select.value];
-        showAdapter();
-      };
-      showAdapter();
-      count.oninput = () => {
-        index.max = String(Math.max(0, count.valueAsNumber - 1));
-      };
-      probe.onclick = () => void this.probe(item);
-      identify.onclick = () => void this.identify(item);
-      for (const control of [select, host, count, port, httpPort, index, identify])
-        control.disabled = this.active;
     }
     if (!this.cards.length)
       list.append(
@@ -207,6 +111,108 @@ export class HardwareClient {
     this.updateControls();
     this.updateStatus();
   }
+  controllerCard(config, inline = false) {
+    const card = element('section', undefined, 'controller-card');
+    const title = element('div', undefined, 'controller-heading');
+    title.append(
+      element('strong', config.id),
+      element('span', `${config.minimum} mapped addresses required`),
+    );
+    if (inline) title.firstElementChild.remove();
+    card.append(title);
+    const select = element('select');
+    select.setAttribute('aria-label', `${config.id} output protocol`);
+    for (const [type, label] of [
+      ['virtual', 'Virtual output'],
+      ['ddp', 'WLED / DDP'],
+      ['esphome', 'ESPHome / DNRGB'],
+    ]) {
+      const option = element('option', label);
+      option.value = type;
+      select.append(option);
+    }
+    select.value = Object.hasOwn(udpPorts, config.type) ? config.type : 'virtual';
+    card.append(field('Output adapter', select));
+    const detail = element('div', undefined, 'controller-detail');
+    const host = input('text', config.host || '', { placeholder: '192.168.1.50 or wled.local' });
+    const count = input('number', config.pixelCount || config.minimum || 1, {
+      min: Math.max(1, config.minimum),
+      max: 20000,
+      step: 1,
+    });
+    const port = input('number', config.port || udpPorts[select.value] || udpPorts.ddp, {
+      min: 1,
+      max: 65535,
+      step: 1,
+    });
+    const httpPort = input('number', config.httpPort || 80, { min: 1, max: 65535, step: 1 });
+    const index = input('number', 0, {
+      min: 0,
+      max: Math.max(0, (config.pixelCount || config.minimum) - 1),
+      step: 1,
+    });
+    detail.append(field('WLED host / IP', host));
+    const pair = element('div', undefined, 'controller-fields');
+    pair.append(
+      field('Physical pixel count', count),
+      field('DDP UDP port', port),
+      field('WLED HTTP port', httpPort),
+      field('Identify LED index', index),
+    );
+    detail.append(pair);
+    const actions = element('div', undefined, 'controller-actions');
+    const probe = element('button', 'Read device info');
+    const identify = element('button', 'Identify LED');
+    actions.append(probe, identify);
+    detail.append(actions);
+    const note = element(
+      'p',
+      'Read device info to compare the configured LED count with the controller. Identify briefly lights a single address.',
+      'controller-note',
+    );
+    detail.append(note);
+    card.append(detail);
+
+    const item = {
+      card,
+      id: config.id,
+      minimum: config.minimum,
+      select,
+      host,
+      count,
+      port,
+      httpPort,
+      index,
+      probe,
+      identify,
+      note,
+      detail,
+    };
+
+    const showAdapter = () => {
+      const esp = select.value === 'esphome';
+      detail.hidden = select.value === 'virtual';
+      probe.hidden = httpPort.parentElement.hidden = esp;
+      host.previousElementSibling.textContent = esp ? 'ESPHome host / IP' : 'WLED host / IP';
+      port.previousElementSibling.textContent = esp ? 'DNRGB UDP port' : 'DDP UDP port';
+      note.textContent = esp
+        ? 'Turn on the ESPHome light and select its WLED effect. Match the LED count and UDP port. The strip blanks after one second without packets.'
+        : 'Read device info to compare the configured LED count with the controller. Identify briefly lights a single address.';
+    };
+    select.onchange = () => {
+      if (select.value !== 'virtual') port.value = udpPorts[select.value];
+      showAdapter();
+    };
+    showAdapter();
+    count.oninput = () => {
+      index.max = String(Math.max(0, count.valueAsNumber - 1));
+    };
+    probe.onclick = () => void this.probe(item);
+    identify.onclick = () => void this.identify(item);
+    for (const control of [select, host, count, port, httpPort, index, identify])
+      control.disabled = this.active;
+    return item;
+  }
   read(card) {
     const config = {
       id: card.id,
@@ -216,18 +222,17 @@ export class HardwareClient {
       port: card.port.valueAsNumber,
       httpPort: card.httpPort.valueAsNumber,
     };
-    if (config.type !== 'virtual') {
-      if (
-        !config.host ||
-        !card.host.validity.valid ||
-        !card.count.validity.valid ||
-        !card.port.validity.valid ||
-        (config.type === 'ddp' && !card.httpPort.validity.valid) ||
-        !Number.isInteger(config.pixelCount) ||
-        config.pixelCount < card.minimum
-      )
-        throw new Error(`Fill in a valid target and pixel count for ${config.id}.`);
-    }
+    if (config.type === 'virtual') return { id: card.id, type: 'virtual' };
+    if (
+      !config.host ||
+      !card.host.validity.valid ||
+      !card.count.validity.valid ||
+      !card.port.validity.valid ||
+      (config.type === 'ddp' && !card.httpPort.validity.valid) ||
+      !Number.isInteger(config.pixelCount) ||
+      config.pixelCount < Math.max(1, card.minimum)
+    )
+      throw new Error(`Fill in a valid target and pixel count for ${config.id}.`);
     return config;
   }
   configure() {
