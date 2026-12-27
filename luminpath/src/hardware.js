@@ -40,13 +40,35 @@ function input(type, value, options = {}) {
   return control;
 }
 
+export function assignedControllers(layout) {
+  const ids = new Map();
+  for (const strip of layout.strips)
+    ids.set(
+      strip.controller,
+      Math.max(ids.get(strip.controller) || 0, strip.firstIndex + stripPixelCount(strip)),
+    );
+  const existing = Array.isArray(layout.controllers) ? layout.controllers : [];
+  return [...ids].map(([id, minimum]) => ({
+    ...(existing.find((c) => c.id === id) || {
+      type: 'virtual',
+      host: '',
+      pixelCount: minimum,
+      port: 4048,
+      httpPort: 80,
+    }),
+    id,
+    minimum,
+  }));
+}
+
 export class HardwareClient {
-  constructor({ getLayout, getSettings, onSnapshot, onStop, notify }) {
+  constructor({ getLayout, getSettings, onSnapshot, onStop, onApply, notify }) {
     Object.assign(this, {
       getLayout,
       getSettings,
       onSnapshot,
       onStop,
+      onApply,
       notify,
     });
     this.token = null;
@@ -67,36 +89,16 @@ export class HardwareClient {
   get active() {
     return Boolean(this.token);
   }
-  assignedControllers() {
-    const layout = this.getLayout(),
-      ids = new Map();
-    for (const strip of layout.strips)
-      ids.set(
-        strip.controller,
-        Math.max(ids.get(strip.controller) || 0, strip.firstIndex + stripPixelCount(strip)),
-      );
-    const existing = Array.isArray(layout.controllers) ? layout.controllers : [];
-    return [...ids].map(([id, minimum]) => ({
-      ...(existing.find((c) => c.id === id) || {
-        type: 'virtual',
-        host: '',
-        pixelCount: minimum,
-        port: 4048,
-        httpPort: 80,
-      }),
-      id,
-      minimum,
-    }));
-  }
-  open() {
+  open(id) {
     this.render();
     $('hardware-dialog').showModal();
+    if (id) this.cards.find((card) => card.id === id)?.card.scrollIntoView({ block: 'start' });
   }
   render() {
     const list = $('hardware-controllers');
     list.replaceChildren();
     this.cards = [];
-    for (const config of this.assignedControllers()) {
+    for (const config of assignedControllers(this.getLayout())) {
       const card = element('section', undefined, 'controller-card');
       const title = element('div', undefined, 'controller-heading');
       title.append(
@@ -158,6 +160,7 @@ export class HardwareClient {
       card.append(detail);
       list.append(card);
       const item = {
+        card,
         id: config.id,
         minimum: config.minimum,
         select,
@@ -239,6 +242,7 @@ export class HardwareClient {
   apply() {
     try {
       this.configure();
+      this.onApply();
       this.notify('Hardware settings applied. Save layout to persist them.', false);
       $('hardware-dialog').close();
     } catch (error) {

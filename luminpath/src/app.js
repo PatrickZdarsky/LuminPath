@@ -8,7 +8,7 @@ import {
   stripPixelCount,
   stripLength,
 } from './geometry.js';
-import { HardwareClient, api } from './hardware.js';
+import { HardwareClient, api, assignedControllers } from './hardware.js';
 import { HAUI } from './ha-ui.js';
 import { defaultProfiles, profileFor } from './profiles.js';
 import { colorPicker, profileOptions, setupProfiles } from './profile-ui.js';
@@ -254,6 +254,7 @@ function objectRow(type, id, name, subtitle, icon) {
       if (showMap) drawHeat();
     } else {
       if (mode !== 'edit' && !setMode('edit')) return;
+      if (tool !== 'select') setTool('select');
       setSelection(type, id);
     }
   });
@@ -266,13 +267,26 @@ function renderLists() {
       objectRow('obstacle', i, `Obstacle ${i + 1}`, `${p.length} corners`, '▧'),
     ),
   );
+  $('controller-list').replaceChildren(
+    ...assignedControllers(layout).map((controller) => {
+      const count = layout.strips.filter((s) => s.controller === controller.id).length;
+      const protocol = { virtual: 'Virtual', ddp: 'WLED', esphome: 'ESPHome' }[controller.type];
+      return objectRow(
+        'controller',
+        controller.id,
+        controller.id,
+        `${protocol} · ${count} strip${count === 1 ? '' : 's'}`,
+        '▣',
+      );
+    }),
+  );
   $('strip-list').replaceChildren(
     ...layout.strips.map((s) =>
       objectRow(
         'strip',
         s.id,
         s.name,
-        `${stripPixelCount(s).toLocaleString()} pixels · ${stripLength(s).toFixed(1)} m${s.chunks?.length ? ` · ${stripChunks(s).length} chunks` : ''}`,
+        `${s.controller} · ${stripPixelCount(s).toLocaleString()} pixels · ${stripLength(s).toFixed(1)} m${s.chunks?.length ? ` · ${stripChunks(s).length} chunks` : ''}`,
         '━',
       ),
     ),
@@ -315,7 +329,7 @@ function drawObjects() {
     const chunks = stripChunks(s);
     for (const [index, chunk] of chunks.entries()) {
       const d = pathString(chunk.points),
-        selected = chosen('strip', s.id) && selectedChunk === index;
+        selected = chosen('strip', s.id) || chosen('controller', s.controller);
       if (index > 0) {
         const a = chunks[index - 1].points.at(-1),
           b = chunk.points[0];
@@ -935,6 +949,25 @@ function renderInspector() {
         fit();
       }),
     );
+  } else if (selection.type === 'controller') {
+    const controller = assignedControllers(layout).find((c) => c.id === selection.id);
+    if (!controller) return;
+    $('inspector-title').textContent = controller.id;
+    const list = document.createElement('div');
+    list.className = 'object-list';
+    for (const strip of layout.strips.filter((s) => s.controller === controller.id)) {
+      list.append(
+        objectRow(
+          'strip',
+          strip.id,
+          strip.name,
+          `${stripPixelCount(strip)} pixels · ${stripLength(strip).toFixed(1)} m`,
+          '━',
+        ),
+      );
+    }
+    panel.append(info(`${controller.minimum} mapped addresses required`), list);
+    buttons.append(action('Controller settings', () => hardware.open(controller.id)));
   } else if (selection.type === 'strip') {
     const s = layout.strips.find((s) => s.id === selection.id);
     if (!s) return;
@@ -1583,6 +1616,7 @@ const hardware = new HardwareClient({
   getLayout: () => layout,
   getSettings: () => settings,
   onSnapshot: updateLiveSnapshot,
+  onApply: renderLists,
   onStop: () => {
     liveEventVersion = -1;
     if (editingPlan) {

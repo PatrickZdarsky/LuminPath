@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.0
+
+- Added controller selection in the floor plan sidebar, with assigned strips and hardware settings in the inspector.
+- Highlighted every wired chunk of a selected strip.
+
 ## 0.6.0
 
 - Added optional local brightness boosts per profile, triggered by a single layout sensor with configurable reach.
