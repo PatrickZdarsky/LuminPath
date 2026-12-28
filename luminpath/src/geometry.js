@@ -354,16 +354,17 @@ export function compileLayout(layout, step = 0.05) {
   }
   const fields = new Map();
   const distances = new Map();
+  const nearestLedDistances = new Map();
   for (const sensor of layout.sensors) {
     const cell = grid.nearest(sensor.position);
     if (cell < 0) throw new Error(`${sensor.name} cannot be mapped to the floor.`);
     const field = distanceField(grid, cell);
     fields.set(sensor.id, field);
-    distances.set(
-      sensor.id,
-      Float64Array.from(pixels, (p) => field[p.cell]),
-    );
+    const pixelDistances = Float64Array.from(pixels, (p) => field[p.cell]);
+    distances.set(sensor.id, pixelDistances);
+    const nearest = pixelDistances.reduce((min, value) => Math.min(min, value), Infinity);
+    nearestLedDistances.set(sensor.id, Number.isFinite(nearest) ? nearest : 0);
   }
   const area = grid.cells.reduce((sum, value) => sum + value, 0) * step ** 2;
-  return { grid, pixels, fields, distances, area };
+  return { grid, pixels, fields, distances, nearestLedDistances, area };
 }

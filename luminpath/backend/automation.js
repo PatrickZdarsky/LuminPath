@@ -1,6 +1,6 @@
 import { compileLayout } from '../src/geometry.js';
 import { prepareControllers } from './output-dispatch.js';
-import { validateSettings } from './live.js';
+import { sessionTime, validateSettings } from './live.js';
 import { HAClient, websocketUrl } from './ha-client.js';
 import { MqttHA, mqttUrl, numberControls } from './mqtt-ha.js';
 import { validateProfiles, profileFor } from '../src/profiles.js';
@@ -211,17 +211,18 @@ export class Automation {
     const session = this.runtime.session;
     const sensors = session.sensors.filter((sensor) => sensor.entity === entity);
     if (!sensors.length) return;
-    // Mirror the physical input even when the light is in manual or off mode.
-    this.mqtt.publishState();
+    const at = sessionTime(session);
     for (const sensor of sensors) {
       if (sensor.triggerMode === 'event') {
         if (!usable(state) || !usable(previous) || state.state === previous.state) continue;
+        if (session.mode === 'auto') this.runtime.trigger(session, sensor.id, at);
         this.mqtt.motionEvent(sensor);
-        if (session.mode === 'auto') this.runtime.trigger(session, sensor.id);
       } else {
-        this.runtime.setOccupancy(sensor.id, this.sensorInput(sensor) === true);
+        this.runtime.setOccupancy(sensor.id, this.sensorInput(sensor) === true, at);
       }
     }
+    // Mirror the physical input even when the light is in manual or off mode.
+    this.mqtt.publishState();
   }
   updateBoost() {
     if (!this.running) return;

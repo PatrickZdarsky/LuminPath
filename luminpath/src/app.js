@@ -1220,6 +1220,7 @@ function updateEvents() {
   }
 }
 function syncSettings(propagate = true) {
+  $('wave-start').value = settings.startAtNearestLed ? 'nearest' : 'sensor';
   for (const id of [
     'speed',
     'rise',
@@ -1549,6 +1550,10 @@ for (const id of ['speed', 'rise', 'hold', 'fade', 'brightness', 'minimum', 'max
 }
 $('effect').onchange = () => {
   settings.effect = $('effect').value;
+  syncSettings();
+};
+$('wave-start').onchange = () => {
+  settings.startAtNearestLed = $('wave-start').value === 'nearest';
   syncSettings();
 };
 $('brightness-slider').oninput = () => {

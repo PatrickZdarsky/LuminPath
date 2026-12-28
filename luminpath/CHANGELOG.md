@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.10.0
+
+- Start flood and ripple waves at the nearest reachable LED by default, including on existing layouts. Choose **Sensor position** under **Effect settings → Propagation → Wave start** to include the travel time from the sensor.
+- Time motion events from their arrival in LuminPath so the first frame reflects the actual elapsed time.
+
 ## 0.9.0
 
 - Allow each wired chunk's first LED index to override automatic addressing, while retaining editable pixel counts.

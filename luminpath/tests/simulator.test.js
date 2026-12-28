@@ -140,6 +140,34 @@ test('interior obstacles block direct propagation', () => {
   assert.ok(c.distances.get('s')[0] > 6, 'must travel around the obstacle');
 });
 
+test('both effects start at the nearest reachable LED and preserve travel time between LEDs', () => {
+  const c = compileLayout(
+    layout(
+      [[0, 0], [6, 0], [6, 2], [0, 2]],
+      [['s', [1, 1]]],
+      [['strip', [[2, 1], [5, 1]], 3]],
+    ),
+  );
+  const distances = c.distances.get('s');
+  distances[2] = Infinity;
+  const activity = new Activity();
+  activity.trigger('s', 0, settings);
+  for (const effect of ['flood', 'ripple']) {
+    const options = { ...settings, effect };
+    const early = render(activity, 0.05, options, c);
+    assert.ok(early.levels[0] > 0);
+    assert.equal(early.levels[1], 0);
+    assert.equal(early.levels[2], 0);
+    const original = { ...options, startAtNearestLed: false };
+    assert.equal(render(activity, 0.05, original, c).lit, 0);
+    const offset = distances[0] / options.speed;
+    assert.deepEqual(
+      render(activity, 0.4, options, c).frame,
+      render(activity, 0.4 + offset, original, c).frame,
+    );
+  }
+});
+
 test('two rapidly triggered waves preserve original start and never decrease a growing frame', () => {
   const a = new Activity();
   a.trigger('sensor-a', 0, settings);

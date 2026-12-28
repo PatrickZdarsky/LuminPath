@@ -55,12 +55,18 @@ export class Activity {
   }
 }
 
+// Shift only the front's arrival time. Boosts still use the physical sensor distance.
+function waveOrigin(compiled, source, settings) {
+  return settings.startAtNearestLed === false ? 0 : compiled.nearestLedDistances.get(source.id);
+}
+
 function flood({ compiled, sources, time, settings }, target) {
   for (const source of sources) {
     const distances = compiled.distances.get(source.id);
     if (!distances) continue;
+    const origin = waveOrigin(compiled, source, settings);
     for (let i = 0; i < target.length; i++) {
-      const age = time - source.started - distances[i] / settings.speed;
+      const age = time - source.started - (distances[i] - origin) / settings.speed;
       target[i] = Math.max(target[i], smoothstep(age / settings.rise) * source.envelope);
     }
   }
@@ -70,8 +76,9 @@ function ripple({ compiled, sources, time, settings }, target) {
   for (const source of sources) {
     const distances = compiled.distances.get(source.id);
     if (!distances) continue;
+    const origin = waveOrigin(compiled, source, settings);
     for (let i = 0; i < target.length; i++) {
-      const age = time - source.started - distances[i] / settings.speed;
+      const age = time - source.started - (distances[i] - origin) / settings.speed;
       const pulse =
         Number.isFinite(age) && age > 0
           ? smoothstep(age / settings.rise) * (1 - smoothstep((age - settings.rise) / 1.2))

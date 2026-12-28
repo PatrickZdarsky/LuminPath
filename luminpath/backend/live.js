@@ -35,7 +35,17 @@ export function validateSettings(input = {}) {
     if (!Object.hasOwn(effects, input.effect)) throw new Error('Unknown effect.');
     result.effect = input.effect;
   }
+  if (input.startAtNearestLed !== undefined) {
+    if (typeof input.startAtNearestLed !== 'boolean') throw new Error('Invalid wave start setting.');
+    result.startAtNearestLed = input.startAtNearestLed;
+  }
   return result;
+}
+
+// Use the same clock for incoming motion and rendering, including between frames.
+export function sessionTime(session, now = performance.now()) {
+  if (!session.playing) return session.time;
+  return session.time + ((now - session.lastTick) / 1000) * session.playback;
 }
 
 export class LiveRuntime {
@@ -135,16 +145,17 @@ export class LiveRuntime {
     session.timeline.push({ at, id: sensor.id });
     if (session.timeline.length > 1000) session.timeline.shift();
   }
-  setOccupancy(id, occupied) {
+  setOccupancy(id, occupied, at) {
     const session = this.session;
     if (!session?.unattended || session.mode !== 'auto') return;
     const sensor = session.sensors.find((s) => s.id === id);
     if (!sensor) return;
+    at ??= sessionTime(session);
     const retrigger = session.activity
-      .active(session.time, session.settings)
+      .active(at, session.settings)
       .some((source) => source.id === id);
-    if (session.activity.setOccupied(id, session.time, occupied, session.settings) && occupied)
-      this.recordEvent(session, sensor, session.time, retrigger);
+    if (session.activity.setOccupied(id, at, occupied, session.settings) && occupied)
+      this.recordEvent(session, sensor, at, retrigger);
   }
   setMode(mode) {
     const session = this.session;
@@ -158,7 +169,7 @@ export class LiveRuntime {
       session.playback = 1;
     }
   }
-  trigger(session, id, at = session.time) {
+  trigger(session, id, at = sessionTime(session)) {
     const sensor = session.sensors.find((s) => s.id === id);
     if (!sensor) throw new Error('Unknown motion sensor.');
     const retrigger = session.activity
@@ -183,9 +194,11 @@ export class LiveRuntime {
       case 'trigger':
         this.trigger(session, id);
         break;
-      case 'all':
-        for (const sensor of session.sensors) this.trigger(session, sensor.id);
+      case 'all': {
+        const at = sessionTime(session);
+        for (const sensor of session.sensors) this.trigger(session, sensor.id, at);
         break;
+      }
       case 'walk':
         this.reset(session);
         session.playing = true;
@@ -235,11 +248,10 @@ export class LiveRuntime {
       this.stop();
       return;
     }
-    const now = performance.now(),
-      dt = (now - session.lastTick) / 1000;
+    const now = performance.now();
+    session.time = sessionTime(session, now);
     session.lastTick = now;
     if (session.playing) {
-      session.time += dt * session.playback;
       while (session.pending.length && session.pending[0].at <= session.time) {
         const event = session.pending.shift();
         this.trigger(session, event.id, event.at);

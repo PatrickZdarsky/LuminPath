@@ -192,6 +192,12 @@
             naturally.
           </div>
           <div class="section-heading first">PROPAGATION</div>
+          <label class="field">Wave start
+            <select id="wave-start">
+              <option value="nearest">Nearest reachable LED</option>
+              <option value="sensor">Sensor position</option>
+            </select>
+          </label>
           <div class="slider-field">
             <label for="speed">Wave speed <output id="speed-value"></output></label
             ><input id="speed" type="range" min="0.5" max="10" step="0.5" />

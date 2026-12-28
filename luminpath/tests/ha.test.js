@@ -11,7 +11,7 @@ import { Aedes } from 'aedes';
 import mqtt from 'mqtt';
 import { HAClient } from '../backend/ha-client.js';
 import { ConfigStore } from '../backend/config-store.js';
-import { LiveRuntime } from '../backend/live.js';
+import { LiveRuntime, validateSettings } from '../backend/live.js';
 import { Automation } from '../backend/automation.js';
 import { Activity } from '../src/engine.js';
 import { defaultSettings, exampleLayout } from '../src/example.js';
@@ -117,6 +117,28 @@ async function fakeBroker() {
     },
   };
 }
+
+test('motion between render ticks uses the arrival time for occupancy and event sensors', () => {
+  const runtime = new LiveRuntime();
+  try {
+    runtime.start({ layout: exampleLayout, fps: 30 }, { unattended: true });
+    const session = runtime.session;
+    clearInterval(session.timer);
+    session.lastTick = performance.now() - 15;
+    runtime.setOccupancy('sensor-a', true);
+    runtime.trigger(session, 'sensor-b');
+    for (const id of ['sensor-a', 'sensor-b']) {
+      assert.ok(session.activity.sources.get(id).started >= session.time + 0.015);
+    }
+    runtime.tick(session);
+    assert.ok(session.events.every((event) => event.time <= session.time));
+    assert.equal(validateSettings({}).startAtNearestLed, true);
+    assert.equal(validateSettings({ startAtNearestLed: false }).startAtNearestLed, false);
+    assert.throws(() => validateSettings({ startAtNearestLed: 'false' }), /wave start/);
+  } finally {
+    runtime.close();
+  }
+});
 
 test('real HA occupancy holds a wave until the sensor clears, including repeated on states', () => {
   const a = new Activity(),

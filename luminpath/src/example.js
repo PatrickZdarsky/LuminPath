@@ -69,6 +69,7 @@ export const exampleLayout = {
 
 export const defaultSettings = {
   effect: 'flood',
+  startAtNearestLed: true,
   speed: 5,
   rise: 0.25,
   hold: 8,
