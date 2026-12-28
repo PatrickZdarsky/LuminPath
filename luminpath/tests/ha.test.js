@@ -156,7 +156,8 @@ test('HA motion timing ends on the first non-black DDP send, not a black frame o
     const firedAt = Date.now() - 50;
     fake.change('binary_sensor.bend', 'on', new Date(firedAt).toISOString());
     await until(() => runtime.session.events[0]?.ddp?.status === 'sent');
-    const { ddp } = automation.monitor().events[0];
+    const { ddp, timestamp } = automation.monitor().events[0];
+    assert.equal(timestamp, firedAt);
     assert.equal(automation.monitor().targetFps, 30);
     assert.equal(ddp.controller, 'WLED A');
     assert.ok(ddp.localMs >= 0);
@@ -232,6 +233,7 @@ test('motion between render ticks uses the arrival time for occupancy and event 
     }
     runtime.tick(session);
     assert.ok(session.events.every((event) => event.time <= session.time));
+    assert.ok(session.events.every((event) => Math.abs(Date.now() - event.timestamp) < 1000));
     assert.equal(validateSettings({}).startAtNearestLed, true);
     assert.equal(validateSettings({ startAtNearestLed: false }).startAtNearestLed, false);
     assert.throws(() => validateSettings({ startAtNearestLed: 'false' }), /wave start/);

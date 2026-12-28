@@ -28,8 +28,11 @@ const NS = 'http://www.w3.org/2000/svg';
 const STORAGE = 'luminpath-v1';
 const clone = (value) => structuredClone(value);
 const round = (value) => Math.round(value * 100) / 100;
-const formatTime = (time) =>
-  `${String(Math.floor(time / 60)).padStart(2, '0')}:${(time % 60).toFixed(1).padStart(4, '0')}`;
+const eventClock = new Intl.DateTimeFormat(undefined, {
+  year: 'numeric', month: '2-digit', day: '2-digit',
+  hour: '2-digit', minute: '2-digit', second: '2-digit', fractionalSecondDigits: 3,
+  hourCycle: 'h23',
+});
 const uid = (prefix) => `${prefix}-${crypto.randomUUID?.() || Math.random().toString(36).slice(2)}`;
 const svgNode = (tag, attrs = {}) => {
   const node = document.createElementNS(NS, tag);
@@ -1223,7 +1226,10 @@ function updateEvents() {
     const row = document.createElement('div');
     row.className = 'event-row';
     const stamp = document.createElement('time');
-    stamp.textContent = formatTime(event.time);
+    const date = new Date(event.timestamp);
+    stamp.dateTime = date.toISOString();
+    stamp.textContent = eventClock.format(date);
+    stamp.title = date.toString();
     const dot = document.createElement('span');
     dot.className = 'status-dot';
     const label = document.createElement('b');
@@ -1766,6 +1772,38 @@ const haUI = new HAUI({
   },
   notify: message,
 });
+const eventPanel = document.querySelector('.event-panel');
+const handle = $('event-resize');
+let dragStart;
+function resizeEvents(height) {
+  const minimum = 90;
+  const maximum = Math.max(minimum, eventPanel.offsetHeight + $('canvas-wrap').offsetHeight - 200);
+  const size = Math.min(maximum, Math.max(minimum, Math.round(height)));
+  eventPanel.style.height = size + 'px';
+  handle.setAttribute('aria-valuemax', maximum);
+  handle.setAttribute('aria-valuenow', size);
+}
+handle.onpointerdown = event => {
+  if (event.button !== 0) return;
+  handle.setPointerCapture(event.pointerId);
+  dragStart = eventPanel.offsetHeight + event.clientY;
+};
+handle.onpointermove = event => {
+  if (handle.hasPointerCapture(event.pointerId)) resizeEvents(dragStart - event.clientY);
+};
+handle.onkeydown = event => {
+  const sizes = {
+    ArrowUp: eventPanel.offsetHeight + 20,
+    ArrowDown: eventPanel.offsetHeight - 20,
+    Home: 0,
+    End: Infinity,
+  };
+  if (event.key in sizes) {
+    event.preventDefault();
+    resizeEvents(sizes[event.key]);
+  }
+};
+new ResizeObserver(() => resizeEvents(eventPanel.offsetHeight)).observe(eventPanel.parentElement);
 new ResizeObserver(() => fit()).observe($('canvas-wrap'));
 renderLists();
 drawObjects();

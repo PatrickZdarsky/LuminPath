@@ -165,7 +165,11 @@ export class HAClient {
         if (ready) {
           const firedAt = Date.parse(msg.event.time_fired);
           const delay = receivedWallTime - firedAt;
-          apply(data, { receivedAt, haDelayMs: delay >= 0 ? delay : null });
+          apply(data, {
+            receivedAt,
+            timestamp: Number.isFinite(firedAt) ? firedAt : receivedWallTime,
+            haDelayMs: delay >= 0 ? delay : null,
+          });
         } else buffered.push(data);
       }
     });

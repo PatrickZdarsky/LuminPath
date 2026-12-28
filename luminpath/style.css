@@ -419,7 +419,7 @@ button.icon-btn:hover {
 .canvas-wrap {
   position: relative;
   flex: 1;
-  min-height: 390px;
+  min-height: 200px;
   background: #111a1e;
   overflow: hidden;
 }
@@ -529,6 +529,25 @@ button.icon-btn:hover {
   display: flex;
   flex-direction: column;
 }
+#event-resize {
+  flex: 0 0 12px;
+  cursor: ns-resize;
+  touch-action: none;
+  display: grid;
+  place-items: center;
+  border-top: 1px solid var(--line);
+}
+#event-resize::before {
+  content: '';
+  width: 40px;
+  height: 3px;
+  border-radius: 2px;
+  background: #61777e;
+}
+#event-resize:hover::before,
+#event-resize:focus-visible::before {
+  background: #a9dfb8;
+}
 .event-heading {
   display: flex;
   gap: 10px;
@@ -573,7 +592,7 @@ button.icon-btn:hover {
 .event-row time {
   font-variant-numeric: tabular-nums;
   color: #8da0a8;
-  min-width: 61px;
+  white-space: nowrap;
 }
 .event-row b {
   font-weight: 550;
@@ -1019,9 +1038,6 @@ input[type='color'] {
   }
   .event-panel {
     height: 100px;
-  }
-  .canvas-wrap {
-    min-height: 350px;
   }
   .right-panel #effect-settings {
     display: block;

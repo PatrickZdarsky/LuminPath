@@ -201,7 +201,7 @@ export class LiveRuntime {
   }
   recordEvent(session, sensor, at, retrigger, timing) {
     this.wake(session);
-    const event = { time: at, name: sensor.name, retrigger };
+    const event = { time: at, timestamp: timing?.timestamp ?? Date.now(), name: sensor.name, retrigger };
     if (timing) startDdpTiming(session, event, timing);
     session.events.push(event);
     if (session.events.length > 100) session.events.shift();

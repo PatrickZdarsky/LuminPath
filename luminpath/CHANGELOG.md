@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.11.5
+
+- Show motion event timestamps in local time, using Home Assistant's event time when available.
+- Resize the motion list by dragging its top edge or using the arrow keys.
+
 ## 0.11.4
 
 - Add a Home Assistant Override selector. OFF keeps the strip dark, ON uses the current brightness and color, and Automatic restores motion control.
