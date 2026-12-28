@@ -3,6 +3,8 @@ import mqtt from 'mqtt';
 
 import { defaultProfiles } from '../src/profiles.js';
 
+export const overrideStates = { off: 'OFF', manual: 'ON', auto: 'Automatic' };
+
 export const numberControls = {
   brightness: { name: 'Brightness percentage', min: 0, max: 100, step: 0.1, unit: '%' },
   speed: { name: 'Wave speed', min: 0.5, max: 10, step: 0.5, unit: 'm/s' },
@@ -62,6 +64,11 @@ export function discoveryEntries(id, sensors = [], profiles = defaultProfiles) {
       name: 'Lighting mode',
       options: ['auto', 'manual', 'off'],
       icon: 'mdi:motion-sensor',
+    }),
+    entity('select', 'override', {
+      name: 'Override',
+      options: Object.values(overrideStates),
+      icon: 'mdi:light-switch',
     }),
     entity('select', 'profile', {
       name: 'Brightness profile',
@@ -201,7 +208,7 @@ export class MqttHA {
       }
       if (packet.retain) return;
       const key = topic.slice(this.base.length + 1, -4);
-      if (!['light', 'mode', 'profile', 'effect', ...Object.keys(numberControls)].includes(key))
+      if (!['light', 'mode', 'override', 'profile', 'effect', ...Object.keys(numberControls)].includes(key))
         return;
       try {
         this.onCommand(key, payload.toString());
@@ -289,6 +296,7 @@ export class MqttHA {
         color: { r, g, b },
       },
       mode,
+      override: overrideStates[mode],
       profile,
       effect: settings.effect,
       ...Object.fromEntries(Object.keys(numberControls).map((key) => [key, String(settings[key])])),

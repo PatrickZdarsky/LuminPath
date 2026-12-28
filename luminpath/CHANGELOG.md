@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.11.4
+
+- Add a Home Assistant Override selector. OFF keeps the strip dark, ON uses the current brightness and color, and Automatic restores motion control.
+
 ## 0.11.3
 
 - Fade the local sensor boost back to the brightness maintained by other active sensors over the configured release time.

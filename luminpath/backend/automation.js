@@ -2,7 +2,7 @@ import { compileLayout } from '../src/geometry.js';
 import { prepareControllers } from './output-dispatch.js';
 import { sessionTime, validateSettings } from './live.js';
 import { HAClient, websocketUrl } from './ha-client.js';
-import { MqttHA, mqttUrl, numberControls } from './mqtt-ha.js';
+import { MqttHA, mqttUrl, numberControls, overrideStates } from './mqtt-ha.js';
 import { validateProfiles, profileFor } from '../src/profiles.js';
 
 const usable = (state) => state && !['unknown', 'unavailable'].includes(state.state);
@@ -389,7 +389,10 @@ export class Automation {
     let mode = session.mode,
       settings = { ...session.settings },
       profile = installation.profile;
-    if (key === 'mode') {
+    if (key === 'override') {
+      mode = modeValues.find((value) => overrideStates[value] === payload);
+      if (!mode) throw new Error('Unknown override state.');
+    } else if (key === 'mode') {
       if (!modeValues.includes(payload)) throw new Error('Unknown lighting mode.');
       mode = payload;
     } else if (key === 'profile') {

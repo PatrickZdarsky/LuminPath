@@ -110,6 +110,7 @@ The Home Assistant app automatically configures its own HA connection. For the s
 | --- | --- |
 | Managed light | On selects manual steady lighting, off disables lighting; standard RGB and brightness controls |
 | Lighting mode | `auto` (motion-driven), `manual` (steady light), `off` (black output while retaining ownership) |
+| Override | `OFF` keeps the strip dark, `ON` holds the current brightness and color, and `Automatic` resumes motion control. This selector stays synchronized with Lighting mode. |
 | Brightness profile | Named brightness and color presets from **Live view → Edit profiles**, plus `custom` for manual settings |
 | Spatial effect | `flood` or `ripple` |
 | Brightness percentage | Exact 0–100% in 0.1% increments for deep dimming, independent of HA's 8-bit light slider |

@@ -303,7 +303,9 @@ test('MQTT discovery exposes light, mode, profile, precision brightness, effect 
     ),
   );
   const controls = entries.filter((e) => e.payload.command_topic);
-  assert.equal(controls.length, 12);
+  assert.equal(controls.length, 13);
+  const override = entries.find((e) => e.topic.endsWith('/override/config'));
+  assert.deepEqual(override.payload.options, ['OFF', 'ON', 'Automatic']);
   for (const control of controls) {
     assert.equal(
       control.payload.command_topic,
@@ -428,11 +430,20 @@ test('HA motion, rapid succession, MQTT controls and persisted unattended restar
     await observer.publishAsync(`${base}/brightness/set`, '0.2');
     await until(() => runtime.session.settings.brightness === 0.2);
     assert.equal(automation.installation.profile, 'custom');
+    for (const [value, mode] of [['ON', 'manual'], ['OFF', 'off'], ['Automatic', 'auto']]) {
+      await observer.publishAsync(`${base}/override/set`, value);
+      await until(() => messages.get(`${base}/override/state`) === value);
+      assert.equal(runtime.session.mode, mode);
+      assert.equal(runtime.session.settings.brightness, 0.2);
+      if (mode !== 'auto') await until(() => (runtime.session.lit > 0) === (mode === 'manual'));
+    }
+    assert.ok(runtime.session.activity.sources.get('sensor-b')?.occupied);
     await observer.publishAsync(
       `${base}/light/set`,
       JSON.stringify({ state: 'ON', brightness: 128, color: { r: 255, g: 128, b: 64 } }),
     );
     await until(() => runtime.session.mode === 'manual');
+    await until(() => messages.get(`${base}/override/state`) === 'ON');
     assert.equal(runtime.session.settings.color, '#ff8040');
     await observer.publishAsync(`${base}/light/set`, JSON.stringify({ state: 'OFF' }));
     await until(() => runtime.session.mode === 'off');
