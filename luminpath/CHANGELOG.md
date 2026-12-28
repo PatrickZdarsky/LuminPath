@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.11.3
+
+- Fade the local sensor boost back to the brightness maintained by other active sensors over the configured release time.
+
 ## 0.11.2
 
 - Apply local sensor boost as soon as the configured sensor activates, regardless of trigger order. The boost follows the sensor's hold and release timing.

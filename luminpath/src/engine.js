@@ -134,7 +134,9 @@ export function renderFrame(compiled, sources, time, settings, mode = 'auto', bo
       const edge = smoothstep((boost.distance - distances[i]) / Math.min(0.5, boost.distance / 2));
       const peak = mask(pixel, boost.brightness / 100);
       const boosted = output + (peak - output) * edge;
-      frame[i] = Math.max(frame[i], boosted * local);
+      // Fade only the extra light so an overlapping wave stays visible
+      // throughout the release, even when the boost is close to the baseline.
+      frame[i] += (boosted - frame[i]) * local;
     }
     if (brightness < minimum && frame[i] > 0 && frame[i] < minimum)
       frame[i] = sparseFade(pixel, frame[i], minimum);

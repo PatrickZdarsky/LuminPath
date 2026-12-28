@@ -407,6 +407,21 @@ test('the boost follows its sensor even before the wave arrives and after other 
   }
 });
 
+test('clearing the boosted sensor fades to the active hallway level over the full release', () => {
+  const options = { ...settings, brightness: 5, hold: 1, fade: 2 };
+  const boost = { sensorId: 'sensor-a', distance: 2, brightness: 8 };
+  const activity = new Activity();
+  activity.setOccupied('sensor-b', 0, true, options);
+  activity.setOccupied('sensor-a', 25, true, options);
+  activity.setOccupied('sensor-a', 30, false, options);
+  const near = compiled.distances.get('sensor-a').findIndex((d) => d < 1.5);
+  for (const [time, expected] of [[31, 0.08], [32, 0.065], [33, 0.05]]) {
+    const sources = activity.active(time, options);
+    const { frame } = renderFrame(compiled, sources, time, options, 'auto', boost);
+    assert.ok(Math.abs(frame[near] - expected) < 0.00001);
+  }
+});
+
 test('only the entrance sensor boosts its area, independently of other motion', () => {
   const night = { ...settings, brightness: 0.5, minimum: 1 };
   const boost = { sensorId: 'sensor-a', distance: 2, brightness: 8 };
