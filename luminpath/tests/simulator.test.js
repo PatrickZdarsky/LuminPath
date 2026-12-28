@@ -388,6 +388,25 @@ test('wired chunk address ranges participate in overlap validation', () => {
   assert.throws(() => compileLayout(plan), /Overlapping pixel/);
 });
 
+test('the boost follows its sensor even before the wave arrives and after other triggers', () => {
+  const night = { ...settings, brightness: 0.5, minimum: 1, speed: 0.5, rise: 0.1 };
+  const boost = { sensorId: 'sensor-a', distance: 2, brightness: 8 };
+  const distances = compiled.distances.get(boost.sensorId);
+  const near = distances.findIndex((d) => d > 1 && d < 1.5);
+  for (const otherStart of [0, 29.8]) {
+    const activity = new Activity();
+    activity.trigger('sensor-b', otherStart, night, 60);
+    activity.trigger('sensor-a', 29.5, night);
+    const frame = renderFrame(compiled, activity.active(30, night), 30, night, 'auto', boost);
+    assert.ok(Math.abs(frame.frame[near] - 0.08) < 0.00001);
+    const after = activity.active(50, night);
+    assert.deepEqual(
+      renderFrame(compiled, after, 50, night, 'auto', boost).frame,
+      renderFrame(compiled, after, 50, night).frame,
+    );
+  }
+});
+
 test('only the entrance sensor boosts its area, independently of other motion', () => {
   const night = { ...settings, brightness: 0.5, minimum: 1 };
   const boost = { sensorId: 'sensor-a', distance: 2, brightness: 8 };

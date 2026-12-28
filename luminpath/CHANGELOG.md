@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.11.2
+
+- Apply local sensor boost as soon as the configured sensor activates, regardless of trigger order. The boost follows the sensor's hold and release timing.
+- Preserve the boost when adjusting brightness or color. Selecting `custom` explicitly clears it.
+
 ## 0.11.1
 
 - Keep lit LEDs at the configured minimum during sparse night-mode fades. At 0.5% brightness with a 1% minimum, every other LED lights at 1% at full intensity.

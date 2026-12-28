@@ -105,11 +105,9 @@ export function renderFrame(compiled, sources, time, settings, mode = 'auto', bo
     (effects[settings.effect] || effects.flood)({ compiled, sources, time, settings }, levels);
   const source = mode === 'auto' && boost && sources.find((s) => s.id === boost.sensorId);
   const distances = source && compiled.distances.get(source.id);
-  let local;
-  if (distances && boost.brightness > settings.brightness) {
-    local = new Float32Array(levels.length);
-    effects[settings.effect]({ compiled, sources: [source], time, settings }, local);
-  }
+  // The local light follows the sensor's hold and release, independently of
+  // the travelling front and any waves that already reached this area.
+  const local = distances && boost.brightness > settings.brightness && source.envelope;
   const brightness = settings.brightness / 100;
   const minimum = settings.minimum / 100;
   const frame = new Float32Array(levels.length);
@@ -136,7 +134,7 @@ export function renderFrame(compiled, sources, time, settings, mode = 'auto', bo
       const edge = smoothstep((boost.distance - distances[i]) / Math.min(0.5, boost.distance / 2));
       const peak = mask(pixel, boost.brightness / 100);
       const boosted = output + (peak - output) * edge;
-      frame[i] = Math.max(frame[i], boosted * local[i]);
+      frame[i] = Math.max(frame[i], boosted * local);
     }
     if (brightness < minimum && frame[i] > 0 && frame[i] < minimum)
       frame[i] = sparseFade(pixel, frame[i], minimum);

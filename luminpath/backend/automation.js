@@ -226,9 +226,22 @@ export class Automation {
   }
   updateBoost() {
     if (!this.running) return;
+    const { profile, boostProfile } = this.installation;
     this.runtime.session.boost = this.store.data.profiles.find(
-      (p) => p.name === this.installation.profile,
+      (p) => p.name === (profile === 'custom' ? boostProfile : profile),
     )?.boost;
+  }
+  // Manual brightness and color overrides change the preset label. Keep the
+  // sensor linked to its saved profile until another preset is selected.
+  setProfile(profile, explicit = false) {
+    const installation = this.installation;
+    if (profile !== 'custom' || explicit) {
+      delete installation.boostProfile;
+    } else if (installation.profile !== 'custom' && this.runtime.session.boost) {
+      installation.boostProfile = installation.profile;
+    }
+    installation.profile = profile;
+    this.updateBoost();
   }
   startSession(installation) {
     const { layout, settings, controllers, fps, mode } = installation;
@@ -271,6 +284,7 @@ export class Automation {
       fps,
       mode: current?.mode || 'auto',
       profile: current?.profile || profileFor(this.store.data.profiles, settings, profile),
+      boostProfile: current?.boostProfile,
     };
     if (wasRunning) this.runtime.stop();
     this.store.data.installation = next;
@@ -324,12 +338,9 @@ export class Automation {
     if (data.action === 'reset') this.reconcile();
     if (data.settings && JSON.stringify(before) !== JSON.stringify(result.settings)) {
       this.installation.settings = result.settings;
-      this.installation.profile = profileFor(
-        this.store.data.profiles,
-        result.settings,
-        this.installation.profile,
+      this.setProfile(
+        profileFor(this.store.data.profiles, result.settings, this.installation.profile),
       );
-      this.updateBoost();
       this.store.save();
     }
     this.mqtt.publishState(true);
@@ -421,8 +432,7 @@ export class Automation {
     session.settings = settings;
     installation.settings = settings;
     installation.mode = mode;
-    installation.profile = profile;
-    this.updateBoost();
+    this.setProfile(profile, key === 'profile');
     this.runtime.setMode(mode);
     if (mode === 'auto') this.reconcile();
     this.store.save();

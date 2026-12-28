@@ -480,6 +480,15 @@ test('HA motion, rapid succession, MQTT controls and persisted unattended restar
     assert.equal(automation.installation.profile, 'Late walk');
     assert.deepEqual(runtime.session.boost, edited.boost);
     assert.deepEqual(automation.status().automation.profiles.at(-1), edited);
+    automation.control('brightness', 0.5);
+    assert.equal(automation.installation.profile, 'custom');
+    assert.deepEqual(runtime.session.boost, edited.boost);
+    fake.change('binary_sensor.entrance', 'on');
+    const near = runtime.session.compiled.distances.get('sensor-a').findIndex((d) => d < 1.5);
+    await until(() => Buffer.from(automation.monitor().rgb, 'base64')[near * 3] === 20);
+    automation.control('profile', 'custom');
+    assert.equal(runtime.session.boost, undefined);
+    automation.control('profile', 'Late walk');
     automation.saveProfiles({ profiles: defaultProfiles });
     await until(() => !JSON.parse(messages.get(profileTopic)).options.includes('Late walk'));
     assert.equal(automation.installation.profile, 'custom');
