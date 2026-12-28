@@ -90,7 +90,14 @@ function ripple({ compiled, sources, time, settings }, target) {
 
 export const effects = { flood, ripple };
 
-// The profile fixes the sparse mask; the moving front only changes the selected pixels' intensity.
+// The profile fixes the sparse mask. Below the usable minimum, fade by changing
+// how many selected LEDs are on. Golden-ratio spacing spreads the switch points
+// along the strip and keeps them stable across frames and overlapping waves.
+function sparseFade(pixel, intensity, minimum) {
+  const threshold = (0.5 + pixel.stripIndex * 0.618033988749895) % 1;
+  return intensity >= minimum * threshold ? minimum : 0;
+}
+
 export function renderFrame(compiled, sources, time, settings, mode = 'auto', boost) {
   const levels = new Float32Array(compiled.pixels.length);
   if (mode === 'manual') levels.fill(1);
@@ -112,11 +119,13 @@ export function renderFrame(compiled, sources, time, settings, mode = 'auto', bo
     sparse = 1;
   function mask(pixel, level) {
     if (level === 0 || level >= minimum) return level;
-    const desired = Math.max(1, Math.round(minimum / level));
     const maximum = Math.max(1, Math.floor(settings.maxSpacing / pixel.spacing));
-    const interval = Math.min(desired, maximum);
+    const interval = Math.min(minimum / level, maximum);
     sparse = Math.max(sparse, interval);
-    return pixel.stripIndex % interval === 0 ? minimum : 0;
+    // Round each lit position independently so fractional intervals alternate
+    // between adjacent gap sizes instead of rounding the entire strip's density.
+    const position = Math.round(pixel.stripIndex / interval) * interval;
+    return pixel.stripIndex === Math.round(position) ? minimum : 0;
   }
   for (let i = 0; i < levels.length; i++) {
     const pixel = compiled.pixels[i];
@@ -129,13 +138,15 @@ export function renderFrame(compiled, sources, time, settings, mode = 'auto', bo
       const boosted = output + (peak - output) * edge;
       frame[i] = Math.max(frame[i], boosted * local[i]);
     }
+    if (brightness < minimum && frame[i] > 0 && frame[i] < minimum)
+      frame[i] = sparseFade(pixel, frame[i], minimum);
     if (frame[i] > 0.00001) lit++;
     sum += frame[i];
   }
   return { frame, levels, lit, average: frame.length ? sum / frame.length : 0, sparse };
 }
 
-export function controllerFrames(compiled, frame, color) {
+export function controllerFrames(compiled, frame, color, minimum = 0) {
   const buffers = new Map();
   for (const pixel of compiled.pixels) {
     const length = (pixel.address + 1) * 3;
@@ -146,10 +157,16 @@ export function controllerFrames(compiled, frame, color) {
     .slice(1)
     .match(/.{2}/g)
     .map((value) => parseInt(value, 16));
+  // Round the strongest channel up to the first usable RGB8 step, scaling
+  // the other channels with it to preserve the tint as closely as possible.
+  const peak = Math.max(...rgb);
+  const floor = Math.ceil(255 * minimum);
   compiled.pixels.forEach((p, i) => {
+    if (!frame[i] || !peak) return;
     const buffer = buffers.get(p.controller);
+    const scale = Math.max(frame[i], floor / peak);
     rgb.forEach(
-      (value, channel) => (buffer[p.address * 3 + channel] = Math.round(value * frame[i])),
+      (value, channel) => (buffer[p.address * 3 + channel] = Math.round(value * scale)),
     );
   });
   return buffers;

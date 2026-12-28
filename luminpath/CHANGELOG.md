@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.11.1
+
+- Keep lit LEDs at the configured minimum during sparse night-mode fades. At 0.5% brightness with a 1% minimum, every other LED lights at 1% at full intensity.
+- Widen the spacing as brightness decreases, up to the configured maximum LED spacing. At 0.4%, gaps alternate between two and three LED positions.
+- Document WLED realtime brightness and gamma settings for dim output.
+
 ## 0.11.0
 
 - Home Assistant automation sends 5 FPS between waves and wakes immediately on motion. It uses the configured active rate through the fade. Live view shows the current target rate.

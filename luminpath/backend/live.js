@@ -340,7 +340,13 @@ export class LiveRuntime {
       session.boost,
     );
     session.lit = result.lit;
-    const frames = controllerFrames(session.compiled, result.frame, session.settings.color);
+    const { brightness, minimum, color } = session.settings;
+    const frames = controllerFrames(
+      session.compiled,
+      result.frame,
+      color,
+      brightness < minimum ? minimum / 100 : 0,
+    );
     for (const [id, { config, slot }] of session.outputs) {
       slot.offer(padFrame(frames.get(id), config.pixelCount));
     }

@@ -1272,7 +1272,7 @@ function syncSettings(propagate = true) {
   $('sparse-info').querySelector('strong').textContent =
     settings.brightness === 0 ? 'Output off' : sparse ? 'Sparse output' : 'Continuous output';
   $('sparse-info').querySelector('small').textContent = sparse
-    ? 'Only selected LEDs light up below the minimum brightness.'
+    ? 'Selected LEDs light up at the minimum level. Fades change how many are on.'
     : 'The live view brightens dim pixels for visibility.';
   if (hardware.active && propagate !== false) hardware.settingsChanged();
 }

@@ -220,6 +220,37 @@ test('night mode uses a stable every-tenth-pixel pattern at 0.1%', () => {
   assert.ok(Math.abs(full.average - 0.001) < 0.000001);
 });
 
+test('sparse spacing widens below 0.5% and respects the maximum distance', () => {
+  const night = { ...settings, minimum: 1, maxSpacing: 0.35 };
+  for (const [brightness, positions] of [
+    [0.5, [0, 2, 4, 6, 8]],
+    [0.4, [0, 3, 5, 8]],
+    [0.3, [0, 3, 7]],
+    [0.2, [0, 5]],
+    [0.1, [0]],
+  ]) {
+    const { frame, lit } = renderFrame(compiled, [], 0, { ...night, brightness }, 'manual');
+    assert.equal(lit, 2160 * brightness);
+    assert.deepEqual([...frame.slice(0, 10).keys()].filter((i) => frame[i]), positions);
+  }
+  const maxSpacing = compiled.pixels[0].spacing * 2.9;
+  const capped = renderFrame(compiled, [], 0, { ...night, brightness: 0.1, maxSpacing }, 'manual');
+  assert.equal(capped.sparse, 2);
+  assert.equal(capped.lit, 1080);
+});
+
+test('night fades switch selected pixels on and off at the minimum level', () => {
+  const night = { ...settings, brightness: 0.5, minimum: 1, fade: 2 };
+  const activity = new Activity();
+  activity.trigger('sensor-a', 0, night);
+  const full = render(activity, 8, night);
+  const halfway = render(activity, night.motionDuration + night.hold + 1, night);
+  assert.equal(full.lit, 1080);
+  assert.ok(halfway.lit > 0 && halfway.lit < full.lit);
+  assert.ok(halfway.frame.every((value, i) => value === 0 || value === full.frame[i]));
+  assert.equal(render(activity, 20, night).lit, 0);
+});
+
 test('reversed strips map to transport addresses independently of physical positions', () => {
   const c = compileLayout(exampleLayout);
   assert.equal(c.pixels[1080].address, 1079);

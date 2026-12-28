@@ -30,6 +30,8 @@ LuminPath reads WLED device information and sends temporary RGB frames over DDP.
 
 Under **Sync Interfaces → Realtime**, enable **Receive UDP realtime** and use a finite timeout such as 2500 ms. WLED's 65000 ms setting holds the last frame indefinitely. Pause any competing sender while testing. To return to normal WLED operation, choose **Home Assistant → Stop automation** in LuminPath and wait for the timeout. The LuminPath **off** mode streams black frames and keeps control. If needed, reselect the old preset and restore any WLED settings you changed. [WLED settings](https://kno.wled.ge/features/settings/)
 
+For sparse night lighting, enable **Force max brightness** and **Disable realtime gamma correction** under **Sync Interfaces → Realtime**. This lets LuminPath control the brightness of each pixel. At 0.5% brightness with a 1% minimum, every other LED receives the minimum level once the wave reaches full intensity. [WLED realtime settings](https://kno.wled.ge/features/settings/)
+
 The white slider sends an approximate RGB equivalent of the selected temperature. On compatible warm/cold white hardware, check **LED Preferences → Color & White → Calculate CCT from RGB** and the output's automatic white-channel setting. The controller must convert RGB to its white channels. Test warm and cold at moderate brightness first. RGB quantization can change the tint at very low levels. [WLED color and white settings](https://kno.wled.ge/features/settings/#color-white)
 
 ## ESPHome output

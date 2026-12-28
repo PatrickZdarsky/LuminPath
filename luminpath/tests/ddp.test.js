@@ -10,6 +10,7 @@ import { ESPHomeOutput } from '../backend/esphome.js';
 import { LiveRuntime } from '../backend/live.js';
 import { compileLayout } from '../src/geometry.js';
 import { exampleLayout, defaultSettings } from '../src/example.js';
+import { whiteColor } from '../src/profiles.js';
 
 async function receiver() {
   const socket = createSocket('udp4'),
@@ -164,6 +165,31 @@ test('read-only WLED inspection reports real device metadata and count mismatch'
     server.close();
   }
 });
+test('0.5% night profile sends alternating 1% warm pixels and black over DDP', async () => {
+  const rx = await receiver();
+  const runtime = new LiveRuntime();
+  try {
+    runtime.start(
+      {
+        layout: exampleLayout,
+        settings: { brightness: 0.5, minimum: 1, maxSpacing: 0.35, color: whiteColor(2000) },
+        controllers: [
+          { id: 'WLED A', type: 'ddp', host: '127.0.0.1', port: rx.port, pixelCount: 1080 },
+        ],
+      },
+      { mode: 'manual' },
+    );
+    await until(() => rx.packets.length >= 3);
+    const pixels = Buffer.concat(rx.packets.slice(0, 3).map((packet) => packet.subarray(10)));
+    assert.equal(pixels.length, 1080 * 3);
+    for (let i = 0; i < pixels.length; i += 6)
+      assert.deepEqual([...pixels.subarray(i, i + 6)], [3, 2, 0, 0, 0, 0]);
+  } finally {
+    runtime.stop();
+    rx.socket.close();
+  }
+});
+
 test('motion timing waits for a successful DDP send and ignores dropped and failed frames', async () => {
   const rx = await receiver();
   const runtime = new LiveRuntime();
