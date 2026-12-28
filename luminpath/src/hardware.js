@@ -1,5 +1,5 @@
 import { udpPorts } from './outputs.js';
-import { stripPixelCount } from './geometry.js';
+import { stripChunks, chunkStart } from './geometry.js';
 
 const $ = (id) => document.getElementById(id);
 const element = (tag, text, className) => {
@@ -46,7 +46,7 @@ export function assignedControllers(layout) {
   for (const strip of layout.strips)
     ids.set(
       strip.controller,
-      Math.max(ids.get(strip.controller) || 0, strip.firstIndex + stripPixelCount(strip)),
+      Math.max(ids.get(strip.controller) || 0, ...stripChunks(strip).map((chunk, index) => chunkStart(strip, index) + chunk.count)),
     );
   return [...ids].map(([id, minimum]) => ({
     ...(existing.find((c) => c.id === id) || {

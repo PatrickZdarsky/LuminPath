@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.9.0
+
+- Allow each wired chunk's first LED index to override automatic addressing, while retaining editable pixel counts.
+- Validate chunk address ranges and size controller output to include gaps.
+
 ## 0.8.0
 
 - Create and edit controllers in the layout inspector before assigning strips.

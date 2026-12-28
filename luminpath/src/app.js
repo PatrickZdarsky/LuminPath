@@ -5,6 +5,7 @@ import {
   polygonArea,
   distance,
   stripChunks,
+  chunkStart,
   stripPixelCount,
   stripLength,
 } from './geometry.js';
@@ -772,7 +773,8 @@ function finishDraw() {
     strip.chunks ||= [];
     const count = Math.max(1, Math.round(pathLength(points) * 60));
     if (strip.reversed) {
-      strip.chunks.unshift({ points: strip.points, count: strip.count });
+      strip.chunks.unshift({ points: strip.points, count: strip.count, ...(strip.addressStart !== undefined ? { addressStart: strip.addressStart } : {}) });
+      delete strip.addressStart;
       strip.points = points.reverse();
       strip.count = count;
       selectedChunk = 0;
@@ -1045,9 +1047,8 @@ function renderInspector() {
     picker.value = selectedChunk;
     picker.onchange = () => setSelection('strip', s.id, Number(picker.value));
     choose.append(heading, picker);
-    const offset = chunks.slice(0, selectedChunk).reduce((a, c) => a + c.count, 0),
-      total = stripPixelCount(s);
-    const first = s.firstIndex + (s.reversed ? total - offset - chunk.count : offset);
+    const total = stripPixelCount(s);
+    const first = chunkStart(s, selectedChunk);
     const controllerField = document.createElement('label');
     controllerField.className = 'field';
     const controllerSelect = document.createElement('select');
@@ -1080,6 +1081,10 @@ function renderInspector() {
         min: 1,
         step: 1,
       }),
+      field('Chunk first LED index (blank = automatic)', chunk.addressStart ?? '', (v) => {
+        if (Number.isNaN(v)) delete chunk.addressStart;
+        else chunk.addressStart = v;
+      }, { type: 'number', min: 0, step: 1 }),
       info(
         `${pathLength(chunk.points).toFixed(2)} m illuminated · LED indexes ${first}–${first + chunk.count - 1}`,
       ),
@@ -1104,6 +1109,8 @@ function renderInspector() {
               const replacement = s.chunks.shift();
               s.points = replacement.points;
               s.count = replacement.count;
+              if (replacement.addressStart !== undefined) s.addressStart = replacement.addressStart;
+              else delete s.addressStart;
             } else s.chunks.splice(selectedChunk - 1, 1);
             selectedChunk = Math.min(selectedChunk, stripChunks(s).length - 1);
             selectedEdge = null;

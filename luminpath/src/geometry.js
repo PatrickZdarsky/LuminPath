@@ -5,6 +5,12 @@ export const pathLength = (points) =>
 export const stripChunks = (strip) => [strip, ...(strip.chunks || [])];
 export const stripPixelCount = (strip) =>
   stripChunks(strip).reduce((sum, chunk) => sum + chunk.count, 0);
+export const chunkStart = (strip, index) => {
+  const chunks = stripChunks(strip);
+  const offset = chunks.slice(0, index).reduce((sum, chunk) => sum + chunk.count, 0);
+  return chunks[index].addressStart ?? strip.firstIndex +
+    (strip.reversed ? stripPixelCount(strip) - offset - chunks[index].count : offset);
+};
 export const stripLength = (strip) =>
   stripChunks(strip).reduce((sum, chunk) => sum + pathLength(chunk.points), 0);
 const EPS = 1e-8;
@@ -147,6 +153,7 @@ export function validateLayout(layout) {
         !Number.isInteger(chunk.count) ||
         chunk.count < 1 ||
         chunk.count > 10000 ||
+        (chunk.addressStart !== undefined && (!Number.isInteger(chunk.addressStart) || chunk.addressStart < 0)) ||
         !Array.isArray(chunk.points) ||
         chunk.points.length < 2 ||
         !chunk.points.every(validPoint) ||
@@ -155,15 +162,17 @@ export function validateLayout(layout) {
         throw new Error(`Invalid chunk in ${strip.name}.`);
     }
     const count = stripPixelCount(strip);
-    if (strip.firstIndex + count > 20000)
-      throw new Error('Strip addresses exceed the 20,000 pixel limit.');
     ids.add(strip.id);
     total += count;
     if (total > 20000) throw new Error('LuminPath supports up to 20,000 pixels.');
     const ranges = addresses.get(strip.controller) || [];
-    if (ranges.some(([a, b]) => strip.firstIndex < b && strip.firstIndex + count > a))
-      throw new Error(`Overlapping pixel addresses on ${strip.controller}.`);
-    ranges.push([strip.firstIndex, strip.firstIndex + count]);
+    for (const [index, chunk] of stripChunks(strip).entries()) {
+      const start = chunkStart(strip, index), end = start + chunk.count;
+      if (end > 20000) throw new Error('Strip addresses exceed the 20,000 pixel limit.');
+      if (ranges.some(([a, b]) => start < b && end > a))
+        throw new Error(`Overlapping pixel addresses on ${strip.controller}.`);
+      ranges.push([start, end]);
+    }
     addresses.set(strip.controller, ranges);
   }
   for (const sensor of layout.sensors) {
@@ -323,6 +332,7 @@ export function compileLayout(layout, step = 0.05) {
         throw new Error(
           `${strip.name} chunk ${chunkIndex + 1} must follow the walkable floor or its boundary.`,
         );
+      let chunkPixel = 0;
       for (const position of samplePath(chunk.points, chunk.count)) {
         const cell = grid.nearest(position);
         if (cell < 0) throw new Error(`${strip.name} has an unmapped pixel.`);
@@ -335,9 +345,10 @@ export function compileLayout(layout, step = 0.05) {
           stripCount: count,
           spacing: length / chunk.count,
           controller: strip.controller,
-          address: strip.firstIndex + (strip.reversed ? count - 1 - index : index),
+          address: chunkStart(strip, chunkIndex) + (strip.reversed ? chunk.count - 1 - chunkPixel : chunkPixel),
         });
         index++;
+        chunkPixel++;
       }
     }
   }
