@@ -7,6 +7,7 @@ import { adapters, OutputSlot, prepareControllers, padFrame } from './output-dis
 import { validateTarget } from './udp.js';
 
 // Keep the runtime independent of the browser and the network output protocol.
+const idleFps = 5;
 const limits = {
   speed: [0.5, 10],
   rise: [0.05, 1],
@@ -48,6 +49,52 @@ export function sessionTime(session, now = performance.now()) {
   return session.time + ((now - session.lastTick) / 1000) * session.playback;
 }
 
+function finishDdpTiming(session, result) {
+  const pending = session.ddpTiming;
+  if (!pending) return;
+  for (const event of pending.events) event.ddp = result;
+  session.ddpTiming = null;
+  session.eventVersion++;
+}
+
+function startDdpTiming(session, event, timing) {
+  const pending = session.ddpTiming;
+  if (pending?.timing === timing) {
+    // One HA entity can drive several layout sensors.
+    pending.events.push(event);
+    event.ddp = { status: 'pending' };
+    return;
+  }
+  const outputs = [...session.outputs.values()].filter(({ config }) => config.type === 'ddp');
+  if (!outputs.length) return;
+  const alreadyLit = outputs.some(({ slot }) =>
+    [slot.lastFrame, slot.sending, slot.pending].some((frame) => frame?.some(Boolean)),
+  );
+  if (alreadyLit) {
+    event.ddp = { status: 'already-lit' };
+  } else if (pending || session.activity.active(event.time, session.settings).length > 1) {
+    // Two independent events before the first lit frame share an ambiguous onset.
+    finishDdpTiming(session, { status: 'overlap' });
+    event.ddp = { status: 'overlap' };
+  } else {
+    event.ddp = { status: 'pending' };
+    session.ddpTiming = { timing, events: [event] };
+  }
+}
+
+function ddpSent(session, controller, frame, packets) {
+  const pending = session.ddpTiming;
+  if (!pending || !packets || !frame.some(Boolean)) return;
+  const { receivedAt, haDelayMs } = pending.timing;
+  const localMs = performance.now() - receivedAt;
+  finishDdpTiming(session, {
+    status: 'sent',
+    controller,
+    localMs: Math.round(localMs),
+    totalMs: haDelayMs == null ? null : Math.round(haDelayMs + localMs),
+  });
+}
+
 export class LiveRuntime {
   constructor({ leaseMs = 10000 } = {}) {
     this.leaseMs = leaseMs;
@@ -64,14 +111,6 @@ export class LiveRuntime {
     if (!unattended && !configs.some((c) => c.type !== 'virtual'))
       throw new Error('Configure at least one hardware output before starting live mode.');
     const checkedSettings = validateSettings(settings);
-    const outputs = new Map();
-    try {
-      for (const config of configs)
-        outputs.set(config.id, { config, slot: new OutputSlot(new adapters[config.type](config)) });
-    } catch (error) {
-      for (const { slot } of outputs.values()) slot.close();
-      throw error;
-    }
     const session = {
       token: randomUUID(),
       unattended,
@@ -80,8 +119,10 @@ export class LiveRuntime {
       compiled,
       sensors: layout.sensors,
       settings: checkedSettings,
-      outputs,
+      outputs: new Map(),
+      ddpTiming: null,
       fps,
+      idle: false,
       activity: new Activity(),
       time: 0,
       playing: true,
@@ -94,8 +135,20 @@ export class LiveRuntime {
       heartbeat: Date.now(),
       frames: 0,
     };
+    try {
+      for (const config of configs) {
+        const onSent =
+          config.type === 'ddp'
+            ? (frame, packets) => ddpSent(session, config.id, frame, packets)
+            : undefined;
+        const slot = new OutputSlot(new adapters[config.type](config), onSent);
+        session.outputs.set(config.id, { config, slot });
+      }
+    } catch (error) {
+      for (const { slot } of session.outputs.values()) slot.close();
+      throw error;
+    }
     this.session = session;
-    session.timer = setInterval(() => this.tick(session), 1000 / fps);
     this.tick(session);
     return { token: session.token, ...this.snapshot(session) };
   }
@@ -126,6 +179,7 @@ export class LiveRuntime {
       events: session.events,
       eventVersion: session.eventVersion,
       fps: session.fps,
+      targetFps: session.idle ? idleFps : session.fps,
       rendered: session.frames,
       outputs: [...session.outputs.values()].map(({ config, slot }) => ({
         id: config.id,
@@ -138,14 +192,24 @@ export class LiveRuntime {
   status(token) {
     return this.snapshot(this.require(token));
   }
-  recordEvent(session, sensor, at, retrigger) {
-    session.events.push({ time: at, name: sensor.name, retrigger });
+  wake(session) {
+    if (!session.idle) return;
+    // Coalesce events from the same HA message into a single asynchronous render.
+    session.idle = false;
+    clearTimeout(session.timer);
+    session.timer = setTimeout(() => this.tick(session), 0);
+  }
+  recordEvent(session, sensor, at, retrigger, timing) {
+    this.wake(session);
+    const event = { time: at, name: sensor.name, retrigger };
+    if (timing) startDdpTiming(session, event, timing);
+    session.events.push(event);
     if (session.events.length > 100) session.events.shift();
     session.eventVersion++;
     session.timeline.push({ at, id: sensor.id });
     if (session.timeline.length > 1000) session.timeline.shift();
   }
-  setOccupancy(id, occupied, at) {
+  setOccupancy(id, occupied, at, timing) {
     const session = this.session;
     if (!session?.unattended || session.mode !== 'auto') return;
     const sensor = session.sensors.find((s) => s.id === id);
@@ -155,13 +219,15 @@ export class LiveRuntime {
       .active(at, session.settings)
       .some((source) => source.id === id);
     if (session.activity.setOccupied(id, at, occupied, session.settings) && occupied)
-      this.recordEvent(session, sensor, at, retrigger);
+      this.recordEvent(session, sensor, at, retrigger, timing);
   }
   setMode(mode) {
     const session = this.session;
     if (!session?.unattended || !['auto', 'manual', 'off'].includes(mode))
       throw new Error('Invalid automation mode.');
+    this.wake(session);
     if (session.mode !== mode) {
+      finishDdpTiming(session, { status: 'cancelled' });
       session.mode = mode;
       session.activity.clear();
       session.pending = [];
@@ -169,16 +235,18 @@ export class LiveRuntime {
       session.playback = 1;
     }
   }
-  trigger(session, id, at = sessionTime(session)) {
+  trigger(session, id, at = sessionTime(session), timing) {
     const sensor = session.sensors.find((s) => s.id === id);
     if (!sensor) throw new Error('Unknown motion sensor.');
     const retrigger = session.activity
       .active(at, session.settings)
       .some((source) => source.id === id);
     session.activity.trigger(id, at, session.settings);
-    this.recordEvent(session, sensor, at, retrigger);
+    this.recordEvent(session, sensor, at, retrigger, timing);
   }
   reset(session) {
+    this.wake(session);
+    session.ddpTiming = null;
     session.time = 0;
     session.activity.clear();
     session.pending = [];
@@ -189,7 +257,10 @@ export class LiveRuntime {
   }
   command(token, { action, id, playing, playback, settings }) {
     const session = this.require(token);
-    if (settings) session.settings = validateSettings(settings);
+    if (settings) {
+      session.settings = validateSettings(settings);
+      this.wake(session);
+    }
     switch (action) {
       case 'trigger':
         this.trigger(session, id);
@@ -220,6 +291,7 @@ export class LiveRuntime {
         session.playback = playback;
         break;
       case 'clear-events':
+        session.ddpTiming = null;
         session.events = [];
         session.timeline = [];
         session.eventVersion++;
@@ -258,6 +330,7 @@ export class LiveRuntime {
       }
     }
     const sources = session.activity.active(session.time, session.settings);
+    if (!sources.length) finishDdpTiming(session, { status: 'no-light' });
     const result = renderFrame(
       session.compiled,
       sources,
@@ -272,13 +345,19 @@ export class LiveRuntime {
       slot.offer(padFrame(frames.get(id), config.pixelCount));
     }
     session.frames++;
+    // Keep realtime receivers alive between waves. A held source can still
+    // animate, and a rising front may be black for its first few frames.
+    session.idle = session.unattended && !sources.length && !session.pending.length;
+    const interval = 1000 / (session.idle ? idleFps : session.fps);
+    const remaining = interval - (performance.now() - now);
+    session.timer = setTimeout(() => this.tick(session), Math.max(0, remaining));
   }
   stop(token) {
     if (token) this.require(token);
     const session = this.session;
     if (session) {
       this.session = null;
-      clearInterval(session.timer);
+      clearTimeout(session.timer);
       for (const { slot } of session.outputs.values()) slot.close();
     }
     return { active: false };

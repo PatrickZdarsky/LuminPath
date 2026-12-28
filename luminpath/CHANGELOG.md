@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.11.0
+
+- Home Assistant automation sends 5 FPS between waves and wakes immediately on motion. It uses the configured active rate through the fade. Live view shows the current target rate.
+- Motion events show the time from the Home Assistant event to the first non-black DDP send, including the time spent in LuminPath. The log flags already-lit outputs and overlapping motion.
+
 ## 0.10.0
 
 - Start flood and ripple waves at the nearest reachable LED by default, including on existing layouts. Choose **Sensor position** under **Effect settings → Propagation → Wave start** to include the travel time from the sensor.

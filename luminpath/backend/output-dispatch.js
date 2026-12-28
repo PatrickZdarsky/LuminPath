@@ -7,8 +7,9 @@ export const adapters = { virtual: VirtualOutput, ddp: DDPOutput, esphome: ESPHo
 
 // Every controller has at most one frame in flight and one queued, replaceable frame.
 export class OutputSlot {
-  constructor(adapter) {
+  constructor(adapter, onSent) {
     this.adapter = adapter;
+    this.onSent = onSent;
     this.busy = false;
     this.closed = false;
     this.pending = null;
@@ -30,6 +31,7 @@ export class OutputSlot {
     while (this.pending && !this.closed) {
       const frame = this.pending;
       this.pending = null;
+      this.sending = frame;
       try {
         const packets = await this.adapter.sendFrame(frame);
         if (this.closed) break;
@@ -38,6 +40,7 @@ export class OutputSlot {
         this.stats.packets += packets || 0;
         this.stats.lastSent = Date.now();
         this.stats.error = null;
+        this.onSent?.(frame, packets);
       } catch (error) {
         this.stats.error = error.message;
         this.retryAt = Date.now() + 1000;
@@ -46,6 +49,8 @@ export class OutputSlot {
           this.stats.dropped++;
         }
         break;
+      } finally {
+        this.sending = null;
       }
     }
     this.busy = false;

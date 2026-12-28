@@ -22,7 +22,7 @@ export class Automation {
         this.reconcile();
         this.mqtt.publishState();
       },
-      onState: (id, state, previous) => this.entityChanged(id, state, previous),
+      onState: (id, state, previous, timing) => this.entityChanged(id, state, previous, timing),
       onDisconnect: () => this.releaseSensors(),
     });
     this.mqtt = new MqttHA(store.data.id, {
@@ -206,19 +206,19 @@ export class Automation {
       this.runtime.setOccupancy(sensor.id, this.sensorInput(sensor) === true);
     }
   }
-  entityChanged(entity, state, previous) {
+  entityChanged(entity, state, previous, timing) {
     if (!this.running) return;
     const session = this.runtime.session;
     const sensors = session.sensors.filter((sensor) => sensor.entity === entity);
     if (!sensors.length) return;
-    const at = sessionTime(session);
+    const at = sessionTime(session, timing?.receivedAt);
     for (const sensor of sensors) {
       if (sensor.triggerMode === 'event') {
         if (!usable(state) || !usable(previous) || state.state === previous.state) continue;
-        if (session.mode === 'auto') this.runtime.trigger(session, sensor.id, at);
+        if (session.mode === 'auto') this.runtime.trigger(session, sensor.id, at, timing);
         this.mqtt.motionEvent(sensor);
       } else {
-        this.runtime.setOccupancy(sensor.id, this.sensorInput(sensor) === true, at);
+        this.runtime.setOccupancy(sensor.id, this.sensorInput(sensor) === true, at, timing);
       }
     }
     // Mirror the physical input even when the light is in manual or off mode.
@@ -363,7 +363,10 @@ export class Automation {
       data.installation = installation;
       throw error;
     }
-    if (this.running) this.runtime.session.settings = data.installation.settings;
+    if (this.running) {
+      this.runtime.session.settings = data.installation.settings;
+      this.runtime.wake(this.runtime.session);
+    }
     this.updateBoost();
     this.mqtt.publishState(true);
     return this.status();

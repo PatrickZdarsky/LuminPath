@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { createServer } from 'node:net';
+import { createSocket } from 'node:dgram';
 import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -79,7 +80,7 @@ async function fakeHA() {
   return {
     url: `http://127.0.0.1:${server.address().port}`,
     states,
-    change(id, value) {
+    change(id, value, firedAt) {
       const old = states.get(id),
         next = makeState(id, value, old?.attributes.friendly_name);
       states.set(id, next);
@@ -90,6 +91,7 @@ async function fakeHA() {
             type: 'event',
             event: {
               event_type: 'state_changed',
+              time_fired: firedAt,
               data: { entity_id: id, old_state: old, new_state: next },
             },
           }),
@@ -118,15 +120,113 @@ async function fakeBroker() {
   };
 }
 
+test('HA motion timing ends on the first non-black DDP send, not a black frame or retrigger', async () => {
+  const fake = await fakeHA();
+  const directory = mkdtempSync(join(tmpdir(), 'luminpath-timing-'));
+  const runtime = new LiveRuntime();
+  const automation = new Automation(runtime, new ConfigStore(directory));
+  const receiver = createSocket('udp4');
+  const packets = [];
+  receiver.on('message', (packet) => packets.push(packet));
+  try {
+    receiver.bind(0, '127.0.0.1');
+    await once(receiver, 'listening');
+    automation.configureHA({ url: fake.url, token: 'test-token' });
+    await until(() => automation.ha.status === 'connected');
+    const layout = structuredClone(exampleLayout);
+    layout.sensors[0].entity = 'binary_sensor.bend';
+    layout.sensors[1].entity = 'event.door';
+    layout.sensors[1].triggerMode = 'event';
+    automation.start({
+      layout,
+      settings: { ...defaultSettings, hold: 0, fade: 0.1 },
+      controllers: [
+        {
+          id: 'WLED A',
+          type: 'ddp',
+          host: '127.0.0.1',
+          port: receiver.address().port,
+          pixelCount: 1080,
+        },
+      ],
+    });
+    await until(() => packets.length >= 3);
+    assert.ok(packets.every((packet) => !packet.subarray(10).some(Boolean)));
+    assert.equal(automation.monitor().targetFps, 5);
+    const firedAt = Date.now() - 50;
+    fake.change('binary_sensor.bend', 'on', new Date(firedAt).toISOString());
+    await until(() => runtime.session.events[0]?.ddp?.status === 'sent');
+    const { ddp } = automation.monitor().events[0];
+    assert.equal(automation.monitor().targetFps, 30);
+    assert.equal(ddp.controller, 'WLED A');
+    assert.ok(ddp.localMs >= 0);
+    assert.ok(ddp.totalMs >= 50 + ddp.localMs);
+    await until(() => packets.some((packet) => packet.subarray(10).some(Boolean)));
+    fake.change('event.door', '2026-01-01T00:00:01Z');
+    await until(() => runtime.session.events.length === 2);
+    assert.equal(automation.monitor().events[1].ddp.status, 'already-lit');
+    assert.deepEqual(automation.monitor().events[0].ddp, ddp);
+    fake.change('binary_sensor.bend', 'off');
+    await until(() => !runtime.session.activity.sources.get('sensor-a').occupied);
+    await until(() => !runtime.session.outputs.get('WLED A').slot.lastFrame.some(Boolean));
+    assert.equal(automation.monitor().targetFps, 5);
+    fake.change('event.door', '2026-01-01T00:00:02Z');
+    await until(() => runtime.session.events[2]?.ddp?.status === 'sent');
+    assert.equal(automation.monitor().events[2].ddp.totalMs, null);
+  } finally {
+    automation.close();
+    runtime.close();
+    receiver.close();
+    fake.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('idle automation wakes asynchronously on motion and keeps the active rate through the fade', async () => {
+  const runtime = new LiveRuntime();
+  try {
+    const { token } = runtime.start(
+      { layout: exampleLayout, settings: { ...defaultSettings, hold: 0, fade: 0.3 }, fps: 30 },
+      { unattended: true },
+    );
+    const session = runtime.session;
+    assert.equal(runtime.status(token).targetFps, 5);
+    const idleTimer = session.timer;
+    const frames = session.frames;
+    runtime.setOccupancy('sensor-a', true);
+    assert.notEqual(session.timer, idleTimer);
+    const wakeTimer = session.timer;
+    runtime.trigger(session, 'sensor-b');
+    assert.equal(session.timer, wakeTimer);
+    assert.equal(session.frames, frames);
+    await until(() => session.frames > frames);
+    assert.equal(runtime.status(token).targetFps, 30);
+    await until(() => session.lit > 0);
+    runtime.setOccupancy('sensor-a', false);
+    await until(() => session.time > session.activity.sources.get('sensor-b').until);
+    assert.equal(runtime.status(token).targetFps, 30);
+    await until(() => session.idle);
+    assert.equal(session.lit, 0);
+    assert.equal(runtime.status(token).targetFps, 5);
+    runtime.trigger(session, 'sensor-c');
+    const stoppedAt = session.frames;
+    runtime.stop();
+    await delay(50);
+    assert.equal(session.frames, stoppedAt);
+  } finally {
+    runtime.close();
+  }
+});
+
 test('motion between render ticks uses the arrival time for occupancy and event sensors', () => {
   const runtime = new LiveRuntime();
   try {
     runtime.start({ layout: exampleLayout, fps: 30 }, { unattended: true });
     const session = runtime.session;
-    clearInterval(session.timer);
     session.lastTick = performance.now() - 15;
     runtime.setOccupancy('sensor-a', true);
     runtime.trigger(session, 'sensor-b');
+    clearTimeout(session.timer);
     for (const id of ['sensor-a', 'sensor-b']) {
       assert.ok(session.activity.sources.get(id).started >= session.time + 0.015);
     }

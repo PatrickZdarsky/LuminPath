@@ -1194,6 +1194,21 @@ function clearLive() {
     .querySelectorAll('.sensor-marker.active,.activity-dot.active')
     .forEach((el) => el.classList.remove('active'));
 }
+function ddpTimingText(ddp) {
+  if (ddp.status === 'sent') {
+    const local = `${ddp.localMs} ms local`;
+    const elapsed = ddp.totalMs == null ? local : `${ddp.totalMs} ms (${local})`;
+    return `DDP · ${ddp.controller} · ${elapsed}`;
+  }
+  return {
+    pending: 'DDP · waiting for light',
+    'already-lit': 'DDP · already lit',
+    overlap: 'DDP · overlapping motion',
+    cancelled: 'DDP · cancelled',
+    'no-light': 'DDP · no lit frame sent',
+  }[ddp.status];
+}
+
 function updateEvents() {
   const panel = $('events');
   panel.replaceChildren();
@@ -1216,6 +1231,13 @@ function updateEvents() {
     const type = document.createElement('span');
     type.textContent = event.retrigger ? 'Motion · renewed' : 'Motion · new wave';
     row.append(stamp, dot, label, type);
+    if (event.ddp) {
+      const timing = document.createElement('span');
+      timing.className = 'event-timing';
+      timing.textContent = ddpTimingText(event.ddp);
+      timing.title = 'Home Assistant event to first non-black DDP send. Local time starts at LuminPath receipt.';
+      row.append(timing);
+    }
     panel.append(row);
   }
 }
@@ -1284,7 +1306,7 @@ function paintFrame(live) {
     path.setAttribute('stroke', color);
   }
   for (; index < pixelPaths.length; index++) pixelPaths[index].setAttribute('d', '');
-  $('fps').textContent = `${live.fps} FPS`;
+  $('fps').textContent = `${live.targetFps ?? live.fps} FPS`;
   const activeIds = new Set(sources.map((s) => s.id));
   document
     .querySelectorAll('[data-sensor-marker]')

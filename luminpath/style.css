@@ -563,6 +563,7 @@ button.icon-btn:hover {
 }
 .event-row {
   display: flex;
+  flex-wrap: wrap;
   gap: 12px;
   padding: 4px 0;
   border-bottom: 1px solid #243137;
@@ -580,6 +581,11 @@ button.icon-btn:hover {
 .event-row span:last-child {
   color: var(--muted);
   margin-left: auto;
+}
+.event-row .event-timing {
+  color: #a4d8c6;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
 }
 .right-panel .panel-heading {
   padding-bottom: 13px;

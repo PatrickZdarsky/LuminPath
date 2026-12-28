@@ -164,6 +164,52 @@ test('read-only WLED inspection reports real device metadata and count mismatch'
     server.close();
   }
 });
+test('motion timing waits for a successful DDP send and ignores dropped and failed frames', async () => {
+  const rx = await receiver();
+  const runtime = new LiveRuntime();
+  try {
+    runtime.start(
+      {
+        layout: exampleLayout,
+        controllers: [
+          { id: 'WLED A', type: 'ddp', host: '127.0.0.1', port: rx.port, pixelCount: 1080 },
+        ],
+      },
+      { unattended: true },
+    );
+    const session = runtime.session;
+    const slot = session.outputs.get('WLED A').slot;
+    await until(() => !slot.busy);
+    const timing = { receivedAt: performance.now(), haDelayMs: 10 };
+    runtime.setOccupancy('sensor-a', true, session.time, timing);
+    clearTimeout(session.timer);
+    const event = session.events[0];
+    const lit = new Uint8Array(1080 * 3).fill(1);
+    let release;
+    const gate = new Promise((resolve) => (release = resolve));
+    slot.adapter.sendFrame = async () => {
+      await gate;
+      throw new Error('Send failed');
+    };
+    slot.offer(lit);
+    slot.offer(lit);
+    assert.equal(event.ddp.status, 'pending');
+    release();
+    await until(() => !slot.busy);
+    assert.equal(slot.stats.dropped, 1);
+    assert.equal(event.ddp.status, 'pending');
+    slot.retryAt = 0;
+    slot.adapter.sendFrame = async () => 3;
+    slot.offer(lit);
+    await until(() => !slot.busy);
+    assert.equal(event.ddp.status, 'sent');
+    assert.equal(event.ddp.totalMs, event.ddp.localMs + 10);
+  } finally {
+    runtime.close();
+    rx.socket.close();
+  }
+});
+
 test('server renderer streams physical frames independently of preview, merges motion, and releases on stop', async () => {
   const rx = await receiver();
   const runtime = new LiveRuntime();

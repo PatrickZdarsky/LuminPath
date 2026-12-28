@@ -16,6 +16,14 @@ LuminPath is a local spatial lighting controller for addressable LED strips. Mod
 
 Use **+** beside **Controllers** to add a controller. Name it, choose an output and select **Apply controller**. Select a strip and choose its controller from the dropdown. For multiple strips sharing an output, use distinct LED address ranges. Renaming a controller updates its assigned strips. Remove a controller after moving its strips elsewhere. Use **Save layout** to keep the draft and **Apply layout & start** to activate it.
 
+## Motion timing
+
+Home Assistant automation sends 5 frames per second between waves to keep realtime output active. Motion wakes the renderer immediately and restores the configured **Active frame rate** through the release fade. **Target rate** in Live view shows the current rate. For WLED, use a realtime timeout comfortably above the 200 ms idle interval.
+
+In **Live view → Motion events**, trigger a Home Assistant sensor while the DDP outputs are black. The event row shows the first controller to finish sending a frame with any nonzero RGB byte. The total starts at Home Assistant's event timestamp and depends on synchronized clocks. The local time starts when LuminPath receives the WebSocket message. Only local time appears if the timestamp is missing or ahead of the receiving clock.
+
+Wait for the lights to go dark before repeating the test. The log flags already-lit outputs and overlapping motion. UDP send completion measures the add-on's output and excludes sensor detection, network delivery to WLED and physical LED response.
+
 ## WLED handover and white balance
 
 LuminPath reads WLED device information and sends temporary RGB frames over DDP. It does not flash firmware, edit presets or change WLED settings. Before changing settings, download the configuration and presets under **Config → Security & Updates → Backup & Restore**. Keep the existing firmware and preset for the old hallway effect.

@@ -84,7 +84,7 @@ export class HAClient {
       this.onDisconnect();
       this.schedule();
     };
-    const apply = (data, notify = true) => {
+    const apply = (data, timing) => {
       if (!data || typeof data.entity_id !== 'string') return;
       const previous = this.states.get(data.entity_id),
         state = data.new_state;
@@ -97,13 +97,15 @@ export class HAClient {
         return;
       if (state) this.states.set(data.entity_id, state);
       else this.states.delete(data.entity_id);
-      if (notify) this.onState(data.entity_id, state, previous);
+      if (timing) this.onState(data.entity_id, state, previous, timing);
     };
     this.handshake = setTimeout(
       () => fail('Home Assistant connection or authentication timed out.'),
       10000,
     );
     socket.addEventListener('message', (event) => {
+      const receivedAt = performance.now();
+      const receivedWallTime = Date.now();
       if (!current()) return;
       let msg;
       try {
@@ -135,7 +137,7 @@ export class HAClient {
         this.states = new Map(
           msg.result.filter((s) => typeof s.entity_id === 'string').map((s) => [s.entity_id, s]),
         );
-        for (const data of buffered) apply(data, false);
+        for (const data of buffered) apply(data);
         buffered = [];
         ready = true;
         this.status = 'connected';
@@ -160,8 +162,11 @@ export class HAClient {
         msg.event?.event_type === 'state_changed'
       ) {
         const data = msg.event.data;
-        if (ready) apply(data);
-        else buffered.push(data);
+        if (ready) {
+          const firedAt = Date.parse(msg.event.time_fired);
+          const delay = receivedWallTime - firedAt;
+          apply(data, { receivedAt, haDelayMs: delay >= 0 ? delay : null });
+        } else buffered.push(data);
       }
     });
     socket.addEventListener('error', () => {
