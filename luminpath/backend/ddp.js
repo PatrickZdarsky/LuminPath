@@ -42,11 +42,12 @@ export class DDPOutput extends UdpOutput {
   }
 }
 
-export async function inspectWled(config) {
+export async function inspectWled(config, signal) {
   const target = validateTarget(config);
   const address = await resolveTarget(target.host);
+  const timeout = AbortSignal.timeout(3000);
   const response = await fetch(`http://${address}:${target.httpPort}/json/info`, {
-    signal: AbortSignal.timeout(3000),
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     redirect: 'error',
   });
   if (!response.ok) throw new Error(`WLED returned HTTP ${response.status}.`);
@@ -59,7 +60,7 @@ export async function inspectWled(config) {
     pixels: info.leds.count,
     fps: info.leds.fps ?? null,
     rgbw: info.leds.rgbw ?? Boolean(info.leds.lc & 2),
-    live: Boolean(info.live),
+    live: typeof info.live === 'boolean' ? info.live : null,
     powerLimit: info.leds.maxpwr ?? null,
     matches: info.leds.count === target.pixelCount,
   };

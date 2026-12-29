@@ -1,5 +1,5 @@
 import { VirtualOutput } from '../src/outputs.js';
-import { DDPOutput } from './ddp.js';
+import { DDPOutput, inspectWled } from './ddp.js';
 import { ESPHomeOutput } from './esphome.js';
 import { validateTarget } from './udp.js';
 
@@ -15,6 +15,36 @@ export class OutputSlot {
     this.pending = null;
     this.retryAt = 0;
     this.stats = { frames: 0, packets: 0, dropped: 0, error: null, lastSent: null };
+  }
+  watchWled(config) {
+    this.watchdog = new AbortController();
+    this.misses = 0;
+    this.nextReset = 0;
+    this.stats.watchdog = { status: 'checking', resets: 0 };
+    this.watchTimer = setInterval(() => this.checkWled(config), 10000);
+  }
+  async checkWled(config) {
+    if (this.closed || this.checking || !this.stats.frames) return;
+    this.checking = true;
+    const status = this.stats.watchdog;
+    try {
+      const info = await inspectWled(config, this.watchdog.signal);
+      if (this.closed) return;
+      if (info.live === null) throw new Error('Missing realtime status');
+      status.status = info.live ? 'realtime' : 'normal';
+      this.misses = info.live ? 0 : this.misses + 1;
+      if (this.misses >= 2 && performance.now() >= this.nextReset) {
+        this.resetConfig = config;
+        this.misses = 0;
+      }
+    } catch {
+      if (!this.closed) {
+        this.misses = 0;
+        status.status = 'unreachable';
+      }
+    } finally {
+      this.checking = false;
+    }
   }
   offer(frame) {
     if (this.closed) return;
@@ -33,6 +63,20 @@ export class OutputSlot {
       this.pending = null;
       this.sending = frame;
       try {
+        // Switch only between frames, keeping the queue, counters and timing callbacks.
+        if (this.resetConfig) {
+          const replacement = new DDPOutput(this.resetConfig);
+          this.adapter.close();
+          this.adapter = replacement;
+          this.resetConfig = null;
+          this.nextReset = performance.now() + 60000;
+          this.stats.watchdog.status = 'checking';
+          this.stats.watchdog.resets++;
+          this.stats.watchdog.lastReset = Date.now();
+          console.warn(
+            `WLED ${this.adapter.config.host} left realtime mode. Recreated DDP socket.`,
+          );
+        }
         const packets = await this.adapter.sendFrame(frame);
         if (this.closed) break;
         this.lastFrame = frame;
@@ -57,6 +101,8 @@ export class OutputSlot {
   }
   close() {
     this.closed = true;
+    clearInterval(this.watchTimer);
+    this.watchdog?.abort();
     this.pending = null;
     try {
       this.adapter.close();

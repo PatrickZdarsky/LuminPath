@@ -355,3 +355,68 @@ test('ESPHome works as the sole physical output and can share a plan with DDP', 
     rx.socket.close();
   }
 });
+
+test('unattended WLED watchdog renews only the failed stream and preserves counters', async () => {
+  const rx = await receiver();
+  let live = true;
+  const server = createServer((req, res) => {
+    assert.equal(req.url, '/json/info');
+    if (live === null) res.writeHead(503);
+    res.end(JSON.stringify({ ver: '16.0.1', leds: { count: 1080 }, live }));
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const runtime = new LiveRuntime();
+  try {
+    runtime.start(
+      {
+        layout: exampleLayout,
+        controllers: [
+          {
+            id: 'WLED A',
+            type: 'ddp',
+            host: '127.0.0.1',
+            port: rx.port,
+            httpPort: server.address().port,
+            pixelCount: 1080,
+          },
+        ],
+      },
+      { unattended: true },
+    );
+    const { slot, config } = runtime.session.outputs.get('WLED A');
+    const original = slot.adapter;
+    const check = () => slot.checkWled(config);
+    await until(() => slot.stats.frames > 0);
+    await check();
+    assert.equal(slot.stats.watchdog.status, 'realtime');
+    live = false;
+    await check();
+    live = null;
+    await check();
+    assert.equal(slot.stats.watchdog.status, 'unreachable');
+    live = false;
+    await check();
+    assert.equal(slot.adapter, original);
+    const frames = slot.stats.frames;
+    await check();
+    await until(() => slot.stats.watchdog.resets === 1 && slot.stats.frames > frames);
+    assert.ok(original.closed);
+    assert.notEqual(slot.adapter.socket, original.socket);
+    await until(() => rx.packets.slice(frames * 3).some((packet) => packet[1] === 1));
+    await check();
+    await check();
+    assert.equal(slot.stats.watchdog.resets, 1);
+    live = true;
+    await check();
+    assert.equal(slot.stats.watchdog.status, 'realtime');
+    assert.equal(runtime.session.outputs.get('WLED B').slot.stats.watchdog, undefined);
+    runtime.stop();
+    assert.ok(slot.watchdog.signal.aborted);
+    assert.ok(slot.adapter.closed);
+  } finally {
+    runtime.close();
+    rx.socket.close();
+    server.close();
+  }
+});

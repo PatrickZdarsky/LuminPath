@@ -143,6 +143,7 @@ export class LiveRuntime {
             : undefined;
         const slot = new OutputSlot(new adapters[config.type](config), onSent);
         session.outputs.set(config.id, { config, slot });
+        if (unattended && config.type === 'ddp') slot.watchWled(config);
       }
     } catch (error) {
       for (const { slot } of session.outputs.values()) slot.close();

@@ -26,6 +26,8 @@ Wait for the lights to go dark before repeating the test. The log flags already-
 
 ## WLED handover and white balance
 
+During unattended automation, LuminPath checks each WLED controller's `/json/info` every 10 seconds. Two consecutive `live: false` readings recreate that controller's UDP socket between frames, resetting the DDP sequence and resolving its hostname again. Recovery attempts are at least 60 seconds apart. A failed HTTP check or missing status does not trigger a reset. **Hardware** shows the last status, socket reset count and latest reset time for the current session. Realtime status indicates reception of a live stream, without identifying which sender supplied it.
+
 LuminPath reads WLED device information and sends temporary RGB frames over DDP. It does not flash firmware, edit presets or change WLED settings. Before changing settings, download the configuration and presets under **Config → Security & Updates → Backup & Restore**. Keep the existing firmware and preset for the old hallway effect.
 
 Under **Sync Interfaces → Realtime**, enable **Receive UDP realtime** and use a finite timeout such as 2500 ms. WLED's 65000 ms setting holds the last frame indefinitely. Pause any competing sender while testing. To return to normal WLED operation, choose **Home Assistant → Stop automation** in LuminPath and wait for the timeout. The LuminPath **off** mode streams black frames and keeps control. If needed, reselect the old preset and restore any WLED settings you changed. [WLED settings](https://kno.wled.ge/features/settings/)

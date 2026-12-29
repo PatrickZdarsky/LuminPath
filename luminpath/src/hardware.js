@@ -46,7 +46,10 @@ export function assignedControllers(layout) {
   for (const strip of layout.strips)
     ids.set(
       strip.controller,
-      Math.max(ids.get(strip.controller) || 0, ...stripChunks(strip).map((chunk, index) => chunkStart(strip, index) + chunk.count)),
+      Math.max(
+        ids.get(strip.controller) || 0,
+        ...stripChunks(strip).map((chunk, index) => chunkStart(strip, index) + chunk.count),
+      ),
     );
   return [...ids].map(([id, minimum]) => ({
     ...(existing.find((c) => c.id === id) || {
@@ -295,6 +298,15 @@ export class HardwareClient {
         ),
       );
       status.append(row);
+      if (out.watchdog) {
+        const { status: state, resets, lastReset } = out.watchdog;
+        const details = lastReset
+          ? ` · Last reset ${new Date(lastReset).toLocaleTimeString()}`
+          : '';
+        status.append(
+          element('p', `WLED: ${state} · Socket resets: ${resets}${details}`, 'controller-note'),
+        );
+      }
     }
   }
   async probe(card) {

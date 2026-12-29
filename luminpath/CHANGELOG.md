@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.11.6
+
+- Added a WLED realtime watchdog that renews the affected DDP socket after two consecutive normal-mode readings. Hardware shows the latest status and reset count.
+
 ## 0.11.5
 
 - Show motion event timestamps in local time, using Home Assistant's event time when available.
